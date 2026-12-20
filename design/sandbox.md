@@ -244,9 +244,10 @@ monitor, plus one `clear_table` for each table returned to the pool and, once
 at start, deleting stale pool tables. Arrivals are bounded by the number of
 concurrent tests. Nothing correctness-critical lives in `terminate/2`. Tests
 start it through `Sandbox.start/1` and stop it with `Sandbox.stop/0`, and wait
-on messages with `assert_receive`. The one wait without a message, for the
-server to handle a process's exit, re-reads its state every 5 ms and fails after
-1 s (`Test.Support.SandboxHelper`).
+on messages with `assert_receive`. To wait for the server to handle a process's
+exit, a test calls `Server.await_exit_handled/1`, which the server answers once
+its `:DOWN` handling for that process has run, with a one-second deadline. No
+test sleeps.
 
 **Before you add configuration.** No application config. The sandbox and its
 one option are set by calling `start/1` from the test helper, read once into

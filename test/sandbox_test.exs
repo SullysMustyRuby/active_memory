@@ -5,6 +5,7 @@ defmodule ActiveMemory.SandboxTest do
 
   alias ActiveMemory.Sandbox
   alias ActiveMemory.Sandbox.NoCheckoutError
+  alias ActiveMemory.Sandbox.Server
   alias Test.Support.Dogs.Dog
   alias Test.Support.Dogs.Store, as: DogStore
   alias Test.Support.Multi.{Gizmo, Widget}
@@ -267,16 +268,16 @@ defmodule ActiveMemory.SandboxTest do
         end)
 
       owner_table = Task.await(owner)
-      :ok = SandboxHelper.await_exit_handled(owner.pid)
-      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      :ok = Server.await_exit_handled(owner.pid)
+      assert {:lent, holders} = SandboxHelper.lending(%{pool_table: owner_table, table: Person})
       assert MapSet.new([first, second]) == holders
 
       stop_worker(first)
-      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      assert {:lent, holders} = SandboxHelper.lending(%{pool_table: owner_table, table: Person})
       assert MapSet.new([second]) == holders
 
       stop_worker(second)
-      assert :free = SandboxHelper.lending(owner_table, Person)
+      assert :free = SandboxHelper.lending(%{pool_table: owner_table, table: Person})
 
       # The table just returned is the next one lent, and it comes back empty.
       assert {^owner_table, []} =
@@ -295,7 +296,7 @@ defmodule ActiveMemory.SandboxTest do
 
       stop_worker(worker)
 
-      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      assert {:lent, holders} = SandboxHelper.lending(%{pool_table: owner_table, table: Person})
       assert MapSet.new([self()]) == holders
       {:ok, _person} = PeopleStore.write(%Person{first: "erin", last: "sandboxed"})
       assert [%Person{first: "erin"}] = PeopleStore.all()
@@ -546,7 +547,7 @@ defmodule ActiveMemory.SandboxTest do
 
   defp stop_worker(worker) do
     send(worker, :stop)
-    :ok = SandboxHelper.await_exit_handled(worker)
+    :ok = Server.await_exit_handled(worker)
   end
 
   # Runs `fun` in a process that does not carry this test in `$callers`, so it

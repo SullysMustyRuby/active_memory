@@ -8,7 +8,6 @@ defmodule ActiveMemory.Sandbox.ServerTest do
   alias ActiveMemory.Sandbox
   alias ActiveMemory.Sandbox.Server
   alias Test.Support.People.Person
-  alias Test.Support.SandboxHelper
 
   setup do
     :ok = Sandbox.start()
@@ -106,7 +105,7 @@ defmodule ActiveMemory.Sandbox.ServerTest do
     test "replies :gone for a table lent to another owner, and records nothing" do
       :ok = Sandbox.checkout(Person)
       name = Sandbox.resolve(Person)
-      stranger = spawn(fn -> Process.sleep(:infinity) end)
+      stranger = spawn(fn -> receive(do: (:stop -> :ok)) end)
       on_exit(fn -> Process.exit(stranger, :kill) end)
 
       holding = %{pid: stranger, owner: stranger, table: Person, physical: name}
@@ -124,7 +123,7 @@ defmodule ActiveMemory.Sandbox.ServerTest do
       assert {:ok, _name, _owner} = Server.lookup(worker, Person)
 
       send(worker, :stop)
-      :ok = SandboxHelper.await_exit_handled(worker)
+      :ok = Server.await_exit_handled(worker)
 
       assert :error = Server.lookup(worker, Person)
     end

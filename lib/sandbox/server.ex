@@ -22,19 +22,32 @@ defmodule ActiveMemory.Sandbox.Server do
   # that carry it with its own node. An application table is never deleted,
   # whatever it is called, and neither is another node's pool table: table
   # definitions live in the schema every node shares, so a node starting its
-  # sandbox sees, and could delete, a pool table another node is lending. Pool names hold a
-  # number unique to each server run, `Person.ActiveMemorySandbox.<run>_<n>`, so
-  # a name a test cached before a restart never names a table lent after it.
+  # sandbox sees, and could delete, a pool table another node is lending. Pool
+  # names hold a number unique to each server run,
+  # `Person.ActiveMemorySandbox.<run>_<n>`, so a name a test cached before a
+  # restart never names a table lent after it.
 
   use GenServer
 
   require Logger
 
   @dropped_event [:active_memory, :sandbox, :pool_table_dropped]
+  @exit_wait_timeout 1_000
   @registry ActiveMemory.Sandbox.Registry
   @table_wait_timeout 5_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
+
+  @doc """
+  Return once this server has handled `pid`'s exit, or at once if it is not
+  watching `pid`. For tests: the server learns of an exit from a monitor, and no
+  message a test sends is ordered after that `:DOWN`, so the reply is the only
+  way to know the exit has been handled. Exits the caller if `pid` has not exited
+  within a second.
+  """
+  @spec await_exit_handled(pid()) :: :ok
+  def await_exit_handled(pid),
+    do: GenServer.call(__MODULE__, {:await_exit_handled, pid}, @exit_wait_timeout)
 
   @doc """
   Lend `owner_pid` a cleared Mnesia table for `table`, from the pool or newly
@@ -45,7 +58,7 @@ defmodule ActiveMemory.Sandbox.Server do
   def checkout_mnesia(table, owner_pid) do
     {action, name} = GenServer.call(__MODULE__, {:reserve_mnesia, table, owner_pid})
 
-    with {:create, :ok} <- {:create, prepare(action, name, table)},
+    with {:create, :ok} <- {:create, prepare(action, %{name: name, table: table})},
          {:clear, {:atomic, :ok}} <- {:clear, :mnesia.clear_table(name)} do
       name
     else
@@ -101,7 +114,7 @@ defmodule ActiveMemory.Sandbox.Server do
   def init(:ok) do
     :ets.new(@registry, [:named_table, :public, :set, read_concurrency: true])
     run = System.unique_integer([:positive])
-    state = %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}, run: run}
+    state = %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}, run: run, waiting: %{}}
     {:ok, state, {:continue, :delete_stale_pool_tables}}
   end
 
@@ -116,13 +129,24 @@ defmodule ActiveMemory.Sandbox.Server do
       :tables
       |> :mnesia.system_info()
       |> Enum.filter(&pool_table?/1)
-      |> Enum.each(&:mnesia.delete_table/1)
+      |> Enum.each(&discard_pool_table/1)
     end
 
     {:noreply, state}
   end
 
   @impl true
+  def handle_call({:await_exit_handled, pid}, from, state) do
+    case MapSet.member?(state.monitored, pid) do
+      true ->
+        waiting = Map.update(state.waiting, pid, [from], &[from | &1])
+        {:noreply, %{state | waiting: waiting}}
+
+      false ->
+        {:reply, :ok, state}
+    end
+  end
+
   def handle_call({:reserve_mnesia, table, owner_pid}, _from, state) do
     state = watch(state, owner_pid)
 
@@ -186,13 +210,16 @@ defmodule ActiveMemory.Sandbox.Server do
         holders = MapSet.delete(lending.holders, pid)
 
         case MapSet.size(holders) do
-          0 -> {return_to_pool(name, lending.table, free), lent}
+          0 -> {return_to_pool(%{name: name, table: lending.table}, free), lent}
           _held -> {free, Map.put(lent, name, %{lending | holders: holders})}
         end
       end)
 
+    {waiters, waiting} = Map.pop(state.waiting, pid, [])
+    Enum.each(waiters, &GenServer.reply(&1, :ok))
+
     monitored = MapSet.delete(state.monitored, pid)
-    {:noreply, %{state | free: free, lent: lent, monitored: monitored}}
+    {:noreply, %{state | free: free, lent: lent, monitored: monitored, waiting: waiting}}
   end
 
   def handle_info(message, state) do
@@ -206,12 +233,12 @@ defmodule ActiveMemory.Sandbox.Server do
   # A pool table that already exists under this name is a leftover of a failed
   # creation: replace it rather than trust its configuration. A table under this
   # name that the sandbox did not create is left alone and fails the checkout.
-  defp create_table(name, table) do
+  defp create_table(%{name: name, table: table} = pool) do
     attributes = table.__attributes__(:query_fields)
 
     case :mnesia.create_table(name, pool_options(table, attributes)) do
       {:atomic, :ok} -> wait_for(name)
-      {:aborted, {:already_exists, ^name}} -> replace_existing(name, table)
+      {:aborted, {:already_exists, ^name}} -> replace_existing(pool)
       {:aborted, reason} -> {:error, reason}
     end
   end
@@ -222,6 +249,28 @@ defmodule ActiveMemory.Sandbox.Server do
     case pool_table?(name) do
       true -> :mnesia.delete_table(name)
       false -> {:aborted, {:not_a_pool_table, name}}
+    end
+  end
+
+  # A stale or half-made pool table that can't be deleted stays in memory until
+  # the next server start. Nothing else would show it, so it is logged. One that
+  # is already gone, or turns out not to be this node's, needs nothing.
+  defp discard_pool_table(name) do
+    case delete_pool_table(name) do
+      {:atomic, :ok} ->
+        :ok
+
+      {:aborted, {:no_exists, ^name}} ->
+        :ok
+
+      {:aborted, {:not_a_pool_table, ^name}} ->
+        :ok
+
+      {:aborted, error} ->
+        Logger.warning("ActiveMemory.Sandbox could not delete a Mnesia pool table",
+          pool_table: inspect(name),
+          error: inspect(error)
+        )
     end
   end
 
@@ -260,24 +309,24 @@ defmodule ActiveMemory.Sandbox.Server do
 
   defp pool_property, do: {:active_memory_sandbox, node()}
 
-  defp prepare(:reuse, _name, _table), do: :ok
+  defp prepare(:reuse, _pool), do: :ok
 
   # A pool table that fails part-way is deleted, so the name it leaves behind is
   # not a half-made table.
-  defp prepare(:create, name, table) do
-    case create_table(name, table) do
+  defp prepare(:create, %{name: name} = pool) do
+    case create_table(pool) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        _ = delete_pool_table(name)
+        :ok = discard_pool_table(name)
         {:error, reason}
     end
   end
 
-  defp replace_existing(name, table) do
+  defp replace_existing(%{name: name} = pool) do
     case delete_pool_table(name) do
-      {:atomic, :ok} -> create_table(name, table)
+      {:atomic, :ok} -> create_table(pool)
       {:aborted, reason} -> {:error, reason}
     end
   end
@@ -305,7 +354,7 @@ defmodule ActiveMemory.Sandbox.Server do
   # clears it again. A table that can't be cleared is dropped from the pool rather
   # than crashing this process, which would take every running test's checkouts
   # with it.
-  defp return_to_pool(name, table, free) do
+  defp return_to_pool(%{name: name, table: table}, free) do
     case :mnesia.clear_table(name) do
       {:atomic, :ok} ->
         Map.update(free, table, [name], &[name | &1])
