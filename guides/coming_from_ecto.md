@@ -128,7 +128,8 @@ end
 ### Reads return tagged tuples, not `nil`
 
 `Repo.get` returns `nil` when nothing matches; ActiveMemory returns
-`{:error, :not_found}`, and the bang variants raise `ActiveMemory.NotFoundError`.
+`{:error, :not_found}`, and the bang variants raise `ActiveMemory.NotFoundError`
+(and `ArgumentError`, naming the reason, for any other error).
 The tagged tuple is the house style throughout the library.
 
 The multiple-results behavior does match Ecto: `one/1` and `get_by/1` raise
@@ -145,7 +146,7 @@ transaction to make a multi-table write atomic.
 
 A table is created by its `Store` when the supervision tree starts, so there is
 nothing to migrate — but also nothing on disk. An ETS table lives and dies with the
-node (though `ActiveMemory.TableHeir` keeps it alive across a `Store` crash), and
+node (though ActiveMemory's table heir keeps it alive across a `Store` crash), and
 Mnesia persists only with `disc_copies`. ActiveMemory is for data you can rebuild or
 afford to lose: sessions, tokens, feature flags, config, reference data. Keep your
 system of record in a database.

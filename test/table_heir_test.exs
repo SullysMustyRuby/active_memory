@@ -3,6 +3,7 @@ defmodule ActiveMemory.TableHeirTest do
   doctest ActiveMemory.TableHeir
 
   alias ActiveMemory.TableHeir
+  alias Test.Support.LogProbe
 
   defmodule Widget do
     use ActiveMemory.Table, type: :ets
@@ -20,6 +21,22 @@ defmodule ActiveMemory.TableHeirTest do
   describe "application start" do
     test "the table heir is started and registered" do
       assert is_pid(TableHeir.whereis())
+    end
+  end
+
+  describe "handle_info/2" do
+    test "logs an unknown message at :debug and keeps running" do
+      heir = TableHeir.whereis()
+      :ok = LogProbe.attach(:table_heir_unexpected_message)
+
+      send(heir, :message_no_clause_handles)
+      # A call from this process is handled after the message it sent first.
+      _state = :sys.get_state(heir)
+
+      assert_received {:logged,
+                       %{level: :debug, meta: %{unexpected_message: ":message_no_clause_handles"}}}
+
+      assert heir == TableHeir.whereis()
     end
   end
 

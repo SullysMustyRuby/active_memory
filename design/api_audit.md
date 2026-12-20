@@ -21,15 +21,16 @@ are the API people should build on:
 | `ActiveMemory.NotFoundError`, `MultipleResultsError`, `Sandbox.NoCheckoutError` | yes | Raised to callers |
 | `Mix.Tasks.ActiveMemory.Candidates` | yes | `mix active_memory.candidates` |
 | `ActiveMemory.Adapters.Ets`, `ActiveMemory.Adapters.Mnesia` | **hide** | Called only through `Operations`; their doc examples call Store functions with the wrong arity and the wrong return (`PeopleStore.delete(%Person{}, Person)`, `create_table/1` returning `:ok`) |
-| `ActiveMemory.Adapters.Mnesia.Migration` | **hide** | Runs at startup; its useful text (copy types, indexes) moves to the `ActiveMemory.Table` docs |
+| `ActiveMemory.Adapters.Mnesia.Migration` | **hide** | Runs at startup; the `ActiveMemory.Table` docs already cover every option it describes, correctly (its own copy misspells three of them, `ram_copes` among them) |
 | `ActiveMemory.Operations` | **hide** | Plumbing behind `Store` and `ActiveRepo`; public only so the generated code can call it |
 | `ActiveMemory.TableHeir`, `ActiveMemory.Application` | **hide** | Internal processes |
-| `ActiveMemory.Candidates` | **hide** | Engine behind the mix task; the task is the interface |
+| `ActiveMemory.Candidates` | **hide** | Engine behind the mix task; the task is the interface, and its docs take over how reads and writes are counted |
 
 Every `use ActiveMemory.Store` module also gets a public, undocumented `create_table/0`, and
-undocumented, unspecced `state/0` and `reload_seeds/0`. `create_table/0` is called only by the
-store's own `init`: make it `@doc false`. `state/0` and `reload_seeds/0` are in the README: give
-them `@doc` and `@spec`.
+`state/0` and `reload_seeds/0` with no `@spec`, where every other generated function has one.
+`create_table/0` is called only by the store's own `init`: make it `@doc false`. `state/0` and
+`reload_seeds/0` (and `ActiveRepo.reload_seeds/1` and `state/0`) get a `@spec`. The generated
+functions carry no `@doc`; the `Store` and `ActiveRepo` moduledocs and the README document them.
 
 Hiding a module removes it from the docs, not from the code: nobody calling it breaks. It does say
 it is no longer part of the contract, so it goes in the changelog.
@@ -74,6 +75,12 @@ These are wrong today, whatever is decided above.
    backend failure (decision C) and make the spec say it.
 3. **`ActiveRepo.all/2` and `count/2` specs union `list` with `{:error, :unknown_table}`**, so a
    caller that pattern-matches a list gets a tuple for a typo. Follows from decision B.
+4. **Mnesia `one` and `select` crash on a transaction abort.** Their `with` handles
+   `{:atomic, _}` and `{:error, _}` but not `{:aborted, _}`, so reading a table that does not exist
+   raises `WithClauseError`. `write`, `delete` and `withdraw` already return `{:error, reason}`.
+   Fix: the same for `one` and `select`.
+5. **The `ActiveMemory.Table` docs say an index helps "the qlc query compiler".** ActiveMemory
+   does not use qlc, and no read consults a Mnesia index (README, Planned Enhancements). Fix: say so.
 
 ## 4. Found along the way (not API)
 
@@ -110,15 +117,16 @@ These are wrong today, whatever is decided above.
   integer.
 - **C. `all/1` and `count/1` raise when the backend fails**, and keep returning a list and an integer.
 - **D. All seven internal modules are hidden** from the docs: both adapters, `Mnesia.Migration`,
-  `Operations`, `TableHeir`, `Application` and `Candidates`. `Migration`'s copy-type and index text
-  moves to the `ActiveMemory.Table` docs.
+  `Operations`, `TableHeir`, `Application` and `Candidates`. The public docs name the table heir
+  in words rather than linking to its module.
 
 ## Delivery
 
 Two pull requests, so the breaking one is small enough to review on its own:
 
-1. **Non-breaking:** hide the seven modules and the generated `create_table/0`; `@doc` and `@spec`
-   for `state/0` and `reload_seeds/0`; the bang functions raise `ArgumentError` on reasons other than
-   `:not_found`; the three silent `handle_info/2` catch-alls log at `:debug`.
+1. **Non-breaking:** hide the seven modules and the generated `create_table/0`; a `@spec` for
+   `state/0` and `reload_seeds`; the bang functions raise `ArgumentError` on reasons other than
+   `:not_found`; Mnesia `one` and `select` return `{:error, reason}` on an abort; the three silent
+   `handle_info/2` catch-alls log at `:debug`; the index docs say reads don't use indexes.
 2. **Breaking, for 0.10.0:** decisions A to C, with the "Upgrading from 0.9" section in the README
    and changelog.

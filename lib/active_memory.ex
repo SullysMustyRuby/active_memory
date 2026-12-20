@@ -91,7 +91,7 @@ defmodule ActiveMemory do
     - **Record expiry.** A `ttl` on a table gives every record a lifetime; reads never
       return an expired record and the owning process sweeps them to reclaim memory.
       See `ActiveMemory.Table`.
-    - **Crash resilience.** `ActiveMemory.TableHeir` holds ETS tables when a store
+    - **Crash resilience.** A process ActiveMemory starts holds ETS tables when a store
       crashes, so the data survives the restart. No configuration needed.
     - **Atomic take-once reads.** `withdraw/1` finds a record and removes it in one
       atomic operation, so exactly one concurrent caller wins — what you want for one

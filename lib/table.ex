@@ -193,9 +193,10 @@ defmodule ActiveMemory.Table do
   if you need to specify nodes use following syntax: `[ram_copies: [node1, node2, node3, ...]]`
 
   #### Indexes
-  If Indexes are desired specify an atom attribute list for which Mnesia is to build and maintain an extra index table. 
-  The qlc query compiler may be able to optimize queries if there are indexes available.
-  To specify Indexes use the following syntax: `[index: [:age, :hair_color, :cylon?]]`
+  `[index: [:age, :hair_color, :cylon?]]` asks Mnesia to build and maintain an index
+  table for each listed attribute. ActiveMemory's reads do not use these indexes yet:
+  attribute queries scan the table, so an index costs writes and gives reads
+  nothing until indexed reads ship (see Planned Enhancements in the README).
 
   #### Table Load Order
   The load order priority is by default 0 (zero) but can be set to any integer. The tables with the highest load order priority are loaded first at startup.

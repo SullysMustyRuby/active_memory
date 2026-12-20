@@ -5,6 +5,8 @@ defmodule ActiveMemory.HandleInfoOrderingTest do
   # were dead code. The catch-all now lands via @before_compile, after them.
   use ExUnit.Case
 
+  alias Test.Support.LogProbe
+
   defmodule PingTable do
     use ActiveMemory.Table, type: :ets
 
@@ -39,6 +41,24 @@ defmodule ActiveMemory.HandleInfoOrderingTest do
       # The store must survive the unknown message and stay responsive.
       assert %{} = PingStore.state()
       assert Process.alive?(pid)
+    end
+
+    test "an unknown message is logged at :debug, naming the store" do
+      pid = start_supervised!(PingStore)
+      :ok = LogProbe.attach(:store_unexpected_message)
+
+      send(pid, :message_no_clause_handles)
+      # A call from this process is handled after the message it sent first.
+      _state = PingStore.state()
+
+      assert_received {:logged,
+                       %{
+                         level: :debug,
+                         meta: %{
+                           store: "ActiveMemory.HandleInfoOrderingTest.PingStore",
+                           unexpected_message: ":message_no_clause_handles"
+                         }
+                       }}
     end
   end
 end

@@ -31,6 +31,31 @@ bump may carry a behavior change, and those are called out below.
   `on_missing_checkout: :shared`. Projects that never call `start/1` see no
   change.
 
+### Changed
+
+- **Internal modules are no longer in the published docs:** `ActiveMemory.Operations`,
+  `ActiveMemory.Adapters.Ets`, `ActiveMemory.Adapters.Mnesia`,
+  `ActiveMemory.Adapters.Mnesia.Migration`, `ActiveMemory.TableHeir`,
+  `ActiveMemory.Application` and `ActiveMemory.Candidates`. Code that calls them
+  still works, but they are not part of the API and may change in any release.
+  How `mix active_memory.candidates` counts reads and writes is now documented on
+  the task. A store's generated `create_table/0` is hidden too.
+- **A bang read raises `ArgumentError` for an error other than `:not_found`.**
+  `get!`, `get_by!`, `one!` and `reload!` raised `CaseClauseError` or
+  `FunctionClauseError` for a query naming a field the table lacks, a struct of
+  another table, or a storage failure; they now raise `ArgumentError` naming the
+  reason.
+- **`Store`, `ActiveRepo` and the table heir log an unexpected message** at
+  `:debug` instead of dropping it silently.
+
+### Fixed
+
+- **A Mnesia `one`, `get`, `get_by` or `select` whose transaction aborts** (for
+  example, the table does not exist) returns `{:error, reason}` instead of raising
+  `WithClauseError`.
+- **The `ActiveMemory.Table` docs no longer say a Mnesia index speeds up reads.**
+  ActiveMemory's reads do not use indexes yet.
+
 ## 0.9.0
 
 ### Changed
@@ -241,5 +266,5 @@ the read API covers what `Ecto.Repo` offers.
 See the [commit history](https://github.com/SullysMustyRuby/active_memory/commits/main)
 for releases before this changelog was kept. Notable additions were record expiry
 (`ttl`), `ActiveMemory.ActiveRepo` for managing several tables from one process,
-`ActiveMemory.TableHeir` so an ETS table survives its store crashing, and making
+a table heir process so an ETS table survives its store crashing, and making
 `withdraw/1` a single atomic operation.
