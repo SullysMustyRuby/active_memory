@@ -248,9 +248,14 @@ defmodule ActiveMemory.Sandbox.Server do
     )
   end
 
+  # Read in one step rather than "listed, then read": a table can be deleted
+  # between the two, and table_info/2 exits for a missing table, which would
+  # crash this process and every running test's checkouts with it. A table that
+  # no longer exists is not a pool table to delete.
   defp pool_table?(name) do
-    name in :mnesia.system_info(:tables) and
-      pool_property() in :mnesia.table_info(name, :user_properties)
+    pool_property() in :mnesia.table_info(name, :user_properties)
+  catch
+    :exit, {:aborted, {:no_exists, ^name, :user_properties}} -> false
   end
 
   defp pool_property, do: {:active_memory_sandbox, node()}
