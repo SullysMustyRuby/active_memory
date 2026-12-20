@@ -33,6 +33,13 @@ defmodule ActiveMemory.RedactTest do
       assert "fields [:token, :used]" == shape
       refute shape =~ @secret
     end
+
+    test "counts keys that are not atoms and never shows them" do
+      shape = Redact.query_shape(%{@secret => 1, {:tuple, @secret} => 2, token: 3})
+
+      assert "fields [:token] and 2 other keys" == shape
+      refute shape =~ @secret
+    end
   end
 
   describe "record_shape/1" do

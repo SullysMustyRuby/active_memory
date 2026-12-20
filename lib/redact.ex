@@ -38,14 +38,24 @@ defmodule ActiveMemory.Redact do
   @doc """
   A query's shape: an attributes map as its field names, a `match/1` query as such.
 
+  Field names are atoms written in code. A key that is not an atom could be data,
+  so it is counted, never shown.
+
       iex> ActiveMemory.Redact.query_shape(%{token: "secret", used: false})
       "fields [:token, :used]"
+
+      iex> ActiveMemory.Redact.query_shape(%{"secret" => 1, token: "secret"})
+      "fields [:token] and 1 other key"
 
       iex> ActiveMemory.Redact.query_shape({:==, :token, "secret"})
       "a match/1 query"
   """
   @spec query_shape(term()) :: String.t()
-  def query_shape(query) when is_map(query), do: "fields #{inspect(Enum.sort(Map.keys(query)))}"
+  def query_shape(query) when is_map(query) do
+    {fields, others} = query |> Map.keys() |> Enum.split_with(&is_atom/1)
+    "fields #{inspect(Enum.sort(fields))}" <> other_keys(length(others))
+  end
+
   def query_shape(query) when is_tuple(query), do: "a match/1 query"
   def query_shape(query), do: type(query)
 
@@ -58,6 +68,10 @@ defmodule ActiveMemory.Redact do
   @spec record_shape(term()) :: String.t()
   def record_shape(%{__struct__: module}), do: "%#{inspect(module)}{}"
   def record_shape(record), do: type(record)
+
+  defp other_keys(0), do: ""
+  defp other_keys(1), do: " and 1 other key"
+  defp other_keys(count), do: " and #{count} other keys"
 
   defp type(term) when is_map(term), do: "a map"
   defp type(term) when is_list(term), do: "a list"

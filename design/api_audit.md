@@ -125,6 +125,14 @@ These are wrong today, whatever is decided above.
   `Operations`, `TableHeir`, `Application` and `Candidates`. The public docs name the table heir
   in words rather than linking to its module.
 
+## Open for PR 2
+
+- **Which exception a bang read raises for a storage failure.** PR 1 raises `ArgumentError` for
+  every error but `:not_found`, and documents that this includes storage failures. A failed
+  Mnesia transaction is not a bad argument, though. With `{:storage_error, term}` in place, a bang
+  read could raise a dedicated exception (`ActiveMemory.StorageError`, say) for that reason and keep
+  `ArgumentError` for `:invalid_query` and `:wrong_table`. Raised in the external review of PR #34.
+
 ## Delivery
 
 Two pull requests, so the breaking one is small enough to review on its own:

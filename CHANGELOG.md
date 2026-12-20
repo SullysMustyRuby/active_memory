@@ -54,8 +54,10 @@ bump may carry a behavior change, and those are called out below.
 - **Error messages and log lines no longer show record or query values.**
   `ActiveMemory.NotFoundError` and `ActiveMemory.MultipleResultsError` put the
   query's values in their message, so a failed `get_by!(%{token: token})` wrote the
-  token to the crash log. They now name the query's fields (`fields [:token]`); the
-  exception's `:query` field still holds the query for code that needs it. The new
+  token to the crash log. Their messages now name the query's fields
+  (`fields [:token]`). The exception's `:query` field still holds the query as
+  given, so code that logs or serializes the exception struct handles it as it
+  would the query. The new
   `ArgumentError`s from the bang reads show a struct's module and an error's tag,
   and the sandbox server's unexpected-message log shows the message's tag only.
 

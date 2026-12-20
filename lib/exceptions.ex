@@ -5,6 +5,10 @@ defmodule ActiveMemory.NotFoundError do
 
   The non-bang variants return `{:error, :not_found}` instead. Mirrors
   `Ecto.NoResultsError`.
+
+  The message names only the query's fields, never its values, since it ends up in
+  crash logs. The `:query` field holds the query as given: treat the exception as
+  you would the query when you log or serialize it.
   """
 
   defexception [:message, :table, :query]
@@ -30,6 +34,10 @@ defmodule ActiveMemory.MultipleResultsError do
 
   Use `select/1` when many records are expected. Mirrors
   `Ecto.MultipleResultsError`.
+
+  The message names only the query's fields, never its values, since it ends up in
+  crash logs. The `:query` field holds the query as given: treat the exception as
+  you would the query when you log or serialize it.
   """
 
   defexception [:message, :table, :query, :count]
