@@ -338,7 +338,8 @@ defmodule ActiveMemory.Sandbox.Server do
   # :reason is a fixed set (:create_failed or :clear_failed), safe to tag a metric
   # with; :error is Mnesia's own term, for the log and for debugging only.
   defp report_dropped(%{table: table, pool_table: name, reason: reason, error: error}) do
-    Logger.warning("ActiveMemory.Sandbox dropped a Mnesia pool table it could not create or clear",
+    Logger.warning(
+      "ActiveMemory.Sandbox dropped a Mnesia pool table it could not create or clear",
       pool_table: inspect(name),
       reason: reason,
       error: inspect(error)
