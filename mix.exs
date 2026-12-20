@@ -54,9 +54,10 @@ defmodule ActiveMemory.MixProject do
   end
 
   defp description do
-    "The typed, attribute-queryable in-memory store for ETS and Mnesia, " <>
-      "with Ecto changeset support, record expiry (TTL), crash resilience, " <>
-      "and atomic take-once reads."
+    "The typed, attribute-queryable in-memory store for ETS and Mnesia. " <>
+      "Redeem one-time tokens exactly once, serve reference data by any field, " <>
+      "and run permission checks without a database round trip. " <>
+      "Ecto changesets, record expiry (TTL) and crash resilience built in."
   end
 
   # Run "mix help deps" to learn about dependencies.
