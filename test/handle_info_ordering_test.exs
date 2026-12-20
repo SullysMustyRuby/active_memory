@@ -33,6 +33,7 @@ defmodule ActiveMemory.HandleInfoOrderingTest do
       assert_receive :pong, 1_000
     end
 
+    @tag :capture_log
     test "unknown messages still fall through to the library catch-all" do
       pid = start_supervised!(PingStore)
 
@@ -43,6 +44,8 @@ defmodule ActiveMemory.HandleInfoOrderingTest do
       assert Process.alive?(pid)
     end
 
+    # The probe sees the event; :capture_log keeps it out of the test output.
+    @tag :capture_log
     test "an unknown message is logged at :debug, naming the store" do
       pid = start_supervised!(PingStore)
       :ok = LogProbe.attach(:store_unexpected_message)

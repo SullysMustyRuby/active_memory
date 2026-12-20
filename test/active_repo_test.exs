@@ -184,6 +184,8 @@ defmodule ActiveMemory.ActiveRepoTest do
   end
 
   describe "an unexpected message" do
+    # The probe sees the event; :capture_log keeps it out of the test output.
+    @tag :capture_log
     test "is logged at :debug, naming the repo, and the repo keeps running", %{pid: pid} do
       :ok = LogProbe.attach(:repo_unexpected_message)
 

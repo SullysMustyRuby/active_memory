@@ -25,6 +25,8 @@ defmodule ActiveMemory.TableHeirTest do
   end
 
   describe "handle_info/2" do
+    # The probe sees the event; :capture_log keeps it out of the test output.
+    @tag :capture_log
     test "logs an unknown message at :debug and keeps running" do
       heir = TableHeir.whereis()
       :ok = LogProbe.attach(:table_heir_unexpected_message)
