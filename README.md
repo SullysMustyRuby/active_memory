@@ -13,19 +13,27 @@ It's a cache with no cache to manage — no keys to design, no TTLs on data that
 The reason plain ETS isn't enough is that this data gets read by **attribute**, not by key:
 
 ```elixir
-# auth check that used to hit the database on every request
+# permission check on every request, without a database round trip
 AdminStore.one(%{email: email, active?: true})
 
-# product lookups, by any combination of fields
+# reference data, queried by any combination of fields
 ProductStore.select(%{category: "electronics", in_stock?: true})
 
-# atomically claim a one-time token — exactly one concurrent caller wins
+# one-time token, claimed atomically: exactly one concurrent caller wins
 TokenStore.withdraw(%{value: submitted_token})
 ```
 
 Define a `Table` and you get typed structs queryable by any combination of fields — no ETS match specs to hand-write. And since 0.8.0 a table can literally be an Ecto `embedded_schema` that happens to live entirely in memory: the same Ecto-flavored interface runs on ETS or Mnesia, with built-in [boot-time seeding](#seeding), [record expiry (TTL)](#expiry-ttl), [crash resilience](#resilience), and [atomic take-once reads](#store-api).
 
 ActiveMemory abstracts the ETS and Mnesia specifics behind a common interface called a [`Store`](#store-api), or an [`ActiveRepo`](#multiple-tables-with-an-activerepo) when you need multiple tables.
+
+### What it's for
+
+Three jobs ActiveMemory does well today:
+
+- **One-time tokens and codes.** Password resets, magic links, 2FA codes, invite links. `withdraw/1` finds and deletes a token in one atomic step, so it is redeemed exactly once even under concurrent requests, and a `ttl` expires the tokens nobody redeems. See [One-time tokens and codes](#one-time-tokens-and-codes).
+- **Reference data, queried by any field.** Plans, products, countries, tenant settings: loaded once at boot, read on every request, changed on human timescales. Query any combination of fields without writing a match spec. See [Products, plans, and reference data](#products-plans-and-reference-data).
+- **Permission and auth checks.** Admins, roles, permission matrices and API keys, checked on every authenticated request without waiting for a database connection. See [Admin users, roles, and permissions](#admin-users-roles-and-permissions).
 
 ### When to reach for ActiveMemory
 
@@ -540,23 +548,22 @@ See the [changelog](https://hexdocs.pm/active_memory/changelog.html) for the ful
 ## Potential Use Cases
 The common thread: data that is expensive to keep asking the database for, but changes rarely enough that a resident in-memory copy makes sense. Several of these are hit on **every authenticated request** — roles and permissions, tenant settings, feature flags, plan entitlements — and can account for multiple database queries before an application starts its real work.
 
+### One-time tokens and codes
+Password reset tokens, 2FA codes, magic links (passwordless login), email verification and invite links. Store each token with the data it unlocks in a table with a `ttl`, and redeem it with `withdraw/1`: the fetch and the delete are one atomic operation, so even under concurrent requests a token can only be redeemed once, and tokens nobody redeems expire on their own. None of this touches your database. On a multi-node deployment, use a replicated Mnesia table so a token can be redeemed from any node.
+
 ### Products, plans, and reference data
 Catalog data (products, SKUs, pricing tiers, shipping classes), subscription plans and their entitlements, and static reference tables (countries, currencies, tax codes) are read on nearly every request and change on human timescales. Load them from the database at boot with a `before_init` function, serve every lookup from memory, and write back through the store when they change.
 
 ### Admin users, roles, and permissions
-Authorization data is checked constantly and edited rarely. Keep admins, role mappings, and permission matrices in a store so auth checks never queue for a database connection.
+Authorization data is checked constantly and edited rarely. Keep admins, role mappings, and permission matrices in a store so auth checks never queue for a database connection. The same applies to a fixed or modest set of client API keys (up to a few thousand), along with whatever each key is allowed to do.
 
-### Storing config settings and Application secrets
-Instead of having hard coded secrets and application settings crowding your config files store them in an in memory table. Provide your application a small UI to support the secrets and settings and you can update while the application is running in a matter of seconds.
+### Other uses
 
-### One Time Use Tokens 
-Perfect for short lived tokens such as password reset tokens, 2FA tokens, magic links (password less login) etc. Store the tokens along with any other needed data into an `ActiveMemory.Store` to reduce the burden of your database and provide your users a better experience with faster responses. Use `Store.withdraw/1` to redeem a token: it atomically fetches and deletes the record, so even under concurrent requests a token can only be redeemed once.
+#### Config settings and application secrets
+Instead of hard-coding secrets and settings across your config files, keep them in an in-memory table. Give your application a small UI over that table and settings can change while it runs, in seconds.
 
-### API Keys for clients
-For applications which have a fixed set of API Keys or a relativly small set of API keys (less than a few thousand). Store the keys along with any relevent information into an `ActiveMemory.Store` to reduce the burden of your database and provide your users a better experience with faster responses.
-
-### JWT Encryption Keys
-Applications using JWT's can store the keys in an `ActiveMemory.Store` and provide fast access for encrypting JWT's and fast access for publishing the public keys on an endpoint for token verification by consuming clients.
+#### JWT signing keys
+Applications using JWTs can keep their signing keys in a store, for fast signing and for publishing the public keys on an endpoint that clients use to verify tokens.
 
 **and many many many more...**
 
