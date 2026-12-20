@@ -24,6 +24,16 @@ defmodule ActiveMemory.SandboxTest do
     use ActiveMemory.Store, table: ActiveMemory.SandboxTest.ProtectedTable
   end
 
+  # A target whose second table cannot be checked out, for a checkout that fails
+  # part-way.
+  defmodule BrokenTable do
+    def __attributes__(:adapter), do: :unsupported
+  end
+
+  defmodule PartialRepo do
+    def __tables__, do: [Test.Support.Multi.Widget, ActiveMemory.SandboxTest.BrokenTable]
+  end
+
   defmodule EtsRepo do
     use ActiveMemory.ActiveRepo, tables: [Test.Support.Multi.Widget, Test.Support.Multi.Gizmo]
   end
@@ -98,6 +108,46 @@ defmodule ActiveMemory.SandboxTest do
                end)
     end
 
+    test "an allowed process keeps its Mnesia checkout after the owner exits" do
+      start_people_store()
+      test_pid = self()
+
+      {:ok, worker} =
+        Task.start(fn ->
+          Process.delete(:"$callers")
+
+          receive do
+            :go ->
+              written = PeopleStore.write(%Person{first: "orphan", last: "sandboxed"})
+              send(test_pid, {:wrote, written, Sandbox.resolve(Person)})
+          end
+
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      on_exit(fn -> Process.exit(worker, :kill) end)
+
+      owner =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(PeopleStore)
+          :ok = Sandbox.allow(PeopleStore, worker)
+          Sandbox.resolve(Person)
+        end)
+
+      ref = Process.monitor(owner.pid)
+      owner_table = Task.await(owner)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+      :ok = Sandbox.checkout(PeopleStore)
+      refute Sandbox.resolve(Person) == owner_table
+
+      send(worker, :go)
+      assert_receive {:wrote, {:ok, %Person{first: "orphan"}}, ^owner_table}
+      assert [] == PeopleStore.all()
+    end
+
     test "raises when the caller has no checkout" do
       assert_raise ArgumentError, ~r/no checkout/, fn ->
         Sandbox.allow(DogStore, self())
@@ -139,6 +189,53 @@ defmodule ActiveMemory.SandboxTest do
         |> Task.await_many()
 
       assert [{"Lab", [%Dog{breed: "Lab"}]}, {"Husky", [%Dog{breed: "Husky"}]}] = reads
+    end
+
+    test "a $callers task keeps its Mnesia checkout after the owner exits" do
+      start_people_store()
+      test_pid = self()
+
+      owner =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(PeopleStore)
+          owner_pid = self()
+
+          # Unlinked, so it outlives the owner; it carries the owner in $callers.
+          {:ok, holder} =
+            Task.start(fn ->
+              [] = PeopleStore.all()
+              send(owner_pid, {:holding, self()})
+
+              receive do
+                :go ->
+                  written = PeopleStore.write(%Person{first: "orphan", last: "sandboxed"})
+                  send(test_pid, {:wrote, written, Sandbox.resolve(Person)})
+              end
+            end)
+
+          assert_receive {:holding, ^holder}, 1_000
+          {holder, Sandbox.resolve(Person)}
+        end)
+
+      ref = Process.monitor(owner.pid)
+      {holder, owner_table} = Task.await(owner)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+      on_exit(fn -> Process.exit(holder, :kill) end)
+
+      :ok = Sandbox.checkout(PeopleStore)
+      refute Sandbox.resolve(Person) == owner_table
+
+      send(holder, :go)
+      assert_receive {:wrote, {:ok, %Person{first: "orphan"}}, ^owner_table}
+      assert [] == PeopleStore.all()
+    end
+
+    test "a checkout that fails part-way leaves what it made owned by the caller" do
+      assert_raise ArgumentError, ~r/does not support/, fn -> Sandbox.checkout(PartialRepo) end
+
+      owner_pid = self()
+      assert {:ok, tid, ^owner_pid} = ActiveMemory.Sandbox.Server.lookup(owner_pid, Widget)
+      assert is_reference(tid)
     end
 
     test "a Task started by the test uses the test's checkout" do

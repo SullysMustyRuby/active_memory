@@ -502,7 +502,7 @@ end
 Tests **within** a module always run sequentially, so a `setup` calling `delete_all/0` is enough to isolate them from each other.
 
 ### Tests that share your application's store: `ActiveMemory.Sandbox`
-Testing a context function that reaches for your application's singleton store — `MyApp.Planets.create_planet/1` writing through `MyApp.Planets.Store` — means every such test writes to the same global table. The sandbox gives each test process its own private, empty copy of the table instead, so those tests can run `async: true` with no change to application code.
+Testing a context function that reaches for your application's singleton store — `MyApp.Planets.create_planet/1` writing through `MyApp.Planets.Store` — means every such test writes to the same global table. The sandbox gives each test process its own empty copy of the table instead, one no other test can see, so those tests can run `async: true` with no change to application code.
 
 Start it once in `test/test_helper.exs`:
 
@@ -528,7 +528,7 @@ defmodule MyApp.PlanetsTest do
 end
 ```
 
-- `checkout/1` takes a `Store`, an `ActiveRepo` (all its tables) or a `Table`. An ETS checkout is a new table that is deleted when the test process exits. A Mnesia checkout is a real Mnesia table from a pool the sandbox keeps, so Mnesia tests run with Mnesia semantics; it is cleared and returned to the pool when the test exits.
+- `checkout/1` takes a `Store`, an `ActiveRepo` (all its tables) or a `Table`. An ETS checkout is a new table that is deleted when the test process exits. A Mnesia checkout is a real Mnesia table from a pool the sandbox keeps, so Mnesia tests run with Mnesia semantics; it is cleared and returned to the pool once the test and every process that used it have exited, so a process that outlives its test can never write into another test's checkout.
 - Processes the test starts with `Task`, and LiveView test processes, use the test's checkout automatically. For any other process, call `ActiveMemory.Sandbox.allow(MyApp.Planets.Store, pid)` from the test. An ETS checkout is always `:public`, whatever access the table declares, so those processes can write to it.
 - A process with no checkout raises `ActiveMemory.Sandbox.NoCheckoutError`, so a test that forgot to check out fails instead of reading another test's records. To adopt the sandbox gradually, start it with `ActiveMemory.Sandbox.start(on_missing_checkout: :shared)`: a process with no checkout then uses the real table. Switch back to the default once every test that writes through a store checks out.
 - The `Store` and `ActiveRepo` processes always use the real tables, so seeds, `before_init`, `reload_seeds/0`, `state/0` and the TTL sweep act on the real tables. A test that needs the real table calls `ActiveMemory.Sandbox.shared(MyApp.Planets.Store)` and runs `async: false`. Reads in a checkout still never return an expired record.

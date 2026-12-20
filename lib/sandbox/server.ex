@@ -1,23 +1,28 @@
 defmodule ActiveMemory.Sandbox.Server do
   @moduledoc false
   # Owns the sandbox registry, which maps `{pid, table}` to the physical table
-  # that pid uses, and the pool of Mnesia table names that Mnesia checkouts come
-  # from. When a checkout's owner exits, it removes the owner's registry rows and
-  # returns the owner's Mnesia tables to the pool. Started by
-  # `ActiveMemory.Sandbox.start/1` under `ActiveMemory.Supervisor`; production
-  # never starts it.
+  # that pid uses, and the pool of Mnesia tables that Mnesia checkouts come from.
+  # Started by `ActiveMemory.Sandbox.start/1` under `ActiveMemory.Supervisor`;
+  # production never starts it.
+  #
+  # A lent Mnesia table has one owner, the process that checked it out, and a set
+  # of holders: the owner, every process given `allow/2`, and every task that has
+  # reached it through `$callers`. It goes back to the pool only when its last
+  # holder exits, so a process that outlives its test keeps an orphaned table
+  # nobody else is given, and can never write into another test's checkout.
   #
   # Everything slow runs in the caller's process. The registry is read and
   # written through `register/1` and `lookup/2`, and `checkout_mnesia/2` only asks
   # this process to reserve a table name, then creates and clears the table
-  # itself. The callbacks here are map updates, plus one clear_table per returned
-  # table on an owner's exit.
+  # itself. The callbacks here are map updates, plus one clear_table per table
+  # returned when its last holder exits, and deleting stale pool tables at start.
 
   use GenServer
 
   require Logger
 
   @dropped_event [:active_memory, :sandbox, :pool_table_dropped]
+  @pool_suffix ~r/\.Sandbox\.\d+$/
   @registry ActiveMemory.Sandbox.Registry
   @table_wait_timeout 5_000
 
@@ -25,8 +30,8 @@ defmodule ActiveMemory.Sandbox.Server do
 
   @doc """
   Lend `owner_pid` a cleared Mnesia table for `table`, from the pool or newly
-  created, until it exits. Runs in the caller's process: only the name is
-  reserved through the server.
+  created, until it and every holder have exited. Runs in the caller's process:
+  only the name is reserved through the server.
   """
   @spec checkout_mnesia(module(), pid()) :: atom()
   def checkout_mnesia(table, owner_pid) do
@@ -45,7 +50,16 @@ defmodule ActiveMemory.Sandbox.Server do
   end
 
   @doc """
-  The physical table `pid` uses for `table`, and the pid whose exit ends it.
+  Make `:pid` a holder of the Mnesia table `:physical` that `:owner` checked out,
+  and record that `:pid` uses it for `:table`. Returns `:gone` when that table is
+  no longer lent to `:owner`, which happens when the owner and every holder have
+  exited, so a late lookup can never be handed another test's table.
+  """
+  @spec hold(%{pid: pid(), owner: pid(), table: module(), physical: atom()}) :: :ok | :gone
+  def hold(holding), do: GenServer.call(__MODULE__, {:hold, holding})
+
+  @doc """
+  The physical table `pid` uses for `table`, and the pid that checked it out.
   Runs in the caller's process.
   """
   @spec lookup(pid(), module()) :: {:ok, atom() | :ets.tid() | :shared, pid()} | :error
@@ -57,11 +71,12 @@ defmodule ActiveMemory.Sandbox.Server do
   end
 
   @spec monitor(pid()) :: :ok
-  def monitor(owner_pid), do: GenServer.call(__MODULE__, {:monitor, owner_pid})
+  def monitor(pid), do: GenServer.call(__MODULE__, {:monitor, pid})
 
   @doc """
-  Record that `:pid` uses `:physical` for `:table` until `:owner` exits. Runs in
-  the caller's process; the caller also calls `monitor/1` for the owner.
+  Record that `:pid` uses `:physical` for `:table`, checked out by `:owner`. Runs
+  in the caller's process; the caller also calls `monitor/1`. Not for a Mnesia
+  table used by anyone but its owner: that goes through `hold/1`.
   """
   @spec register(%{
           pid: pid(),
@@ -77,7 +92,25 @@ defmodule ActiveMemory.Sandbox.Server do
   @impl true
   def init(:ok) do
     :ets.new(@registry, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}}}
+    state = %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}}
+    {:ok, state, {:continue, :delete_stale_pool_tables}}
+  end
+
+  # Pool tables left by an earlier server, after a crash or `stop/0`, or by an
+  # earlier VM on a node that keeps its schema on disc, are deleted before any
+  # checkout. Names start again at 1, so reusing one could hand a test a table
+  # that a test from before the restart still writes to; deleting it makes that
+  # test fail loudly instead.
+  @impl true
+  def handle_continue(:delete_stale_pool_tables, state) do
+    if :mnesia.system_info(:is_running) == :yes do
+      :tables
+      |> :mnesia.system_info()
+      |> Enum.filter(&pool_table?/1)
+      |> Enum.each(&:mnesia.delete_table/1)
+    end
+
+    {:noreply, state}
   end
 
   @impl true
@@ -96,7 +129,9 @@ defmodule ActiveMemory.Sandbox.Server do
       end
 
     {_action, name} = reply
-    {:reply, reply, %{state | lent: Map.put(state.lent, name, {table, owner_pid})}}
+    lending = %{table: table, owner: owner_pid, holders: MapSet.new([owner_pid])}
+
+    {:reply, reply, %{state | lent: Map.put(state.lent, name, lending)}}
   end
 
   def handle_call({:drop_mnesia, %{pool_table: name} = drop}, _from, state) do
@@ -106,21 +141,49 @@ defmodule ActiveMemory.Sandbox.Server do
     {:reply, :ok, %{state | lent: Map.delete(state.lent, name)}}
   end
 
-  def handle_call({:monitor, owner_pid}, _from, state) do
-    {:reply, :ok, watch(state, owner_pid)}
+  # The row is written here, in the same callback that checks the lending, so no
+  # owner exit can slip between the check and the write.
+  def handle_call({:hold, holding}, _from, state) do
+    %{pid: pid, owner: owner_pid, table: table, physical: name} = holding
+
+    case Map.fetch(state.lent, name) do
+      {:ok, %{owner: ^owner_pid, holders: holders} = lending} ->
+        true = :ets.insert(@registry, {{pid, table}, name, owner_pid})
+        lent = Map.put(state.lent, name, %{lending | holders: MapSet.put(holders, pid)})
+        {:reply, :ok, %{watch(state, pid) | lent: lent}}
+
+      _not_lent_to_owner ->
+        {:reply, :gone, state}
+    end
+  end
+
+  def handle_call({:monitor, pid}, _from, state) do
+    {:reply, :ok, watch(state, pid)}
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, owner_pid, _reason}, state) do
-    :ets.match_delete(@registry, {:_, :_, owner_pid})
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    # The exited process's own rows go, and so do rows it handed to others for an
+    # ETS table (deleted with it) or the real table. Rows for a Mnesia table it
+    # owned stay with their holders, who keep using it.
+    :ets.match_delete(@registry, {{pid, :_}, :_, :_})
 
-    {returned, lent} =
-      Enum.split_with(state.lent, fn {_name, {_table, pid}} -> pid == owner_pid end)
+    :ets.select_delete(@registry, [
+      {{:_, :"$1", pid}, [{:orelse, {:is_reference, :"$1"}, {:==, :"$1", :shared}}], [true]}
+    ])
 
-    free = Enum.reduce(returned, state.free, &return_to_pool/2)
-    monitored = MapSet.delete(state.monitored, owner_pid)
+    {free, lent} =
+      Enum.reduce(state.lent, {state.free, %{}}, fn {name, lending}, {free, lent} ->
+        holders = MapSet.delete(lending.holders, pid)
 
-    {:noreply, %{state | free: free, lent: Map.new(lent), monitored: monitored}}
+        case MapSet.size(holders) do
+          0 -> {return_to_pool(name, lending.table, free), lent}
+          _held -> {free, Map.put(lent, name, %{lending | holders: holders})}
+        end
+      end)
+
+    monitored = MapSet.delete(state.monitored, pid)
+    {:noreply, %{state | free: free, lent: lent, monitored: monitored}}
   end
 
   def handle_info(message, state) do
@@ -131,23 +194,16 @@ defmodule ActiveMemory.Sandbox.Server do
     {:noreply, state}
   end
 
-  # A pool table can outlive the VM that made it when the node keeps its schema
-  # on disc, so one that already exists is reused only if its fields still match.
+  # Names are only ever created by this server, after it deleted every stale pool
+  # table, so one that already exists is a leftover of a failed creation: replace
+  # it rather than trust its configuration.
   defp create_table(name, table) do
     attributes = table.__attributes__(:query_fields)
 
     case :mnesia.create_table(name, pool_options(table, attributes)) do
-      {:atomic, :ok} ->
-        wait_for(name)
-
-      {:aborted, {:already_exists, ^name}} ->
-        case :mnesia.table_info(name, :attributes) do
-          ^attributes -> wait_for(name)
-          _changed -> recreate_table(name, table)
-        end
-
-      {:aborted, reason} ->
-        {:error, reason}
+      {:atomic, :ok} -> wait_for(name)
+      {:aborted, {:already_exists, ^name}} -> recreate_table(name, table)
+      {:aborted, reason} -> {:error, reason}
     end
   end
 
@@ -169,10 +225,12 @@ defmodule ActiveMemory.Sandbox.Server do
     |> Keyword.merge(attributes: attributes, record_name: table, ram_copies: [node()])
   end
 
+  defp pool_table?(name), do: Regex.match?(@pool_suffix, Atom.to_string(name))
+
   defp prepare(:reuse, _name, _table), do: :ok
 
   # A table that fails part-way is deleted, so the name it leaves behind is not a
-  # half-made table the next run would have to recreate.
+  # half-made table.
   defp prepare(:create, name, table) do
     case create_table(name, table) do
       :ok ->
@@ -214,7 +272,7 @@ defmodule ActiveMemory.Sandbox.Server do
   # clears it again. A table that can't be cleared is dropped from the pool rather
   # than crashing this process, which would take every running test's checkouts
   # with it.
-  defp return_to_pool({name, {table, _owner_pid}}, free) do
+  defp return_to_pool(name, table, free) do
     case :mnesia.clear_table(name) do
       {:atomic, :ok} ->
         Map.update(free, table, [name], &[name | &1])
@@ -233,14 +291,14 @@ defmodule ActiveMemory.Sandbox.Server do
     end
   end
 
-  defp watch(%{monitored: monitored} = state, owner_pid) do
-    case MapSet.member?(monitored, owner_pid) do
+  defp watch(%{monitored: monitored} = state, pid) do
+    case MapSet.member?(monitored, pid) do
       true ->
         state
 
       false ->
-        Process.monitor(owner_pid)
-        %{state | monitored: MapSet.put(monitored, owner_pid)}
+        Process.monitor(pid)
+        %{state | monitored: MapSet.put(monitored, pid)}
     end
   end
 end

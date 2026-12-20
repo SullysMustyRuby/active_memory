@@ -27,6 +27,20 @@ defmodule ActiveMemory.Sandbox.ServerTest do
     end
   end
 
+  describe "handle_continue/2" do
+    test "deletes pool tables left by an earlier server, so none is handed out again" do
+      :ok = Sandbox.checkout(Person)
+      stale = Sandbox.resolve(Person)
+
+      :ok = Supervisor.terminate_child(ActiveMemory.Supervisor, Server)
+      {:ok, _pid} = Supervisor.restart_child(ActiveMemory.Supervisor, Server)
+      # A call is handled only after handle_continue/2 has run.
+      :ok = Server.monitor(self())
+
+      refute stale in :mnesia.system_info(:tables)
+    end
+  end
+
   describe "handle_info/2" do
     test "keeps running, with its registry, after an unexpected message" do
       owner_pid = self()

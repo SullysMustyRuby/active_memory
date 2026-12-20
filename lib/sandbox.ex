@@ -23,7 +23,10 @@ defmodule ActiveMemory.Sandbox do
 
   Processes started from the test with `Task`, and LiveView test processes,
   carry the test's pid in `$callers` and use the same checkout. Any other
-  process needs `allow/2`. An ETS checkout is always `:public`, whatever access
+  process needs `allow/2`. A process that uses a Mnesia checkout keeps it until
+  it exits, even after the test that checked it out has finished: the table only
+  goes back to the pool when every process that used it is gone, so it is never
+  shared with another test. An ETS checkout is always `:public`, whatever access
   the table declares, so those processes can write to it.
 
   ## A process with no checkout
@@ -85,10 +88,8 @@ defmodule ActiveMemory.Sandbox do
     :ok = Server.monitor(owner_pid)
 
     Enum.each(tables!(target), fn table ->
-      physical = checkout_of!(owner_pid, table)
-
-      :ok =
-        Server.register(%{pid: allowed_pid, owner: owner_pid, table: table, physical: physical})
+      grant = %{pid: allowed_pid, owner: owner_pid, table: table}
+      :ok = share_checkout(grant, checkout_of!(owner_pid, table))
     end)
   end
 
@@ -208,8 +209,11 @@ defmodule ActiveMemory.Sandbox do
 
   defp find_registered(table, [pid | pids], mode) do
     case Server.lookup(pid, table) do
-      {:ok, found, _owner_pid} ->
-        physical(found, table)
+      {:ok, found, owner_pid} ->
+        case reach(table, %{pid: pid, owner: owner_pid, physical: found}) do
+          {:ok, reached} -> physical(reached, table)
+          :gone -> find_registered(table, pids, mode)
+        end
 
       :error ->
         case uses_shared?(pid, table) do
@@ -231,6 +235,10 @@ defmodule ActiveMemory.Sandbox do
 
       ActiveMemory.Adapters.Mnesia ->
         Server.checkout_mnesia(table, self())
+
+      adapter ->
+        raise ArgumentError,
+              "the sandbox does not support the #{inspect(adapter)} adapter: #{inspect(table)}"
     end
   end
 
@@ -238,11 +246,55 @@ defmodule ActiveMemory.Sandbox do
 
   defp physical(physical, _table), do: physical
 
+  # A Mnesia checkout's table, named by an atom. An ETS checkout is a table id,
+  # and :shared means the real table.
+  defp pool_table?(physical), do: is_atom(physical) and physical != :shared
+
+  # The caller found `row` in the registry under `row.pid`. Its own row, an ETS
+  # table or the real table can be used as it is. A Mnesia table reached through
+  # another process makes the caller a holder first, which fails if the table is
+  # no longer lent to the same owner.
+  defp reach(_table, %{pid: pid, physical: found}) when pid == self(), do: {:ok, found}
+
+  defp reach(table, %{owner: owner_pid, physical: found}) do
+    case pool_table?(found) do
+      false ->
+        {:ok, found}
+
+      true ->
+        holding = %{pid: self(), owner: owner_pid, table: table, physical: found}
+
+        case Server.hold(holding) do
+          :ok ->
+            Process.put({__MODULE__, table}, found)
+            {:ok, found}
+
+          :gone ->
+            :gone
+        end
+    end
+  end
+
   defp restart_server do
     case Supervisor.restart_child(ActiveMemory.Supervisor, Server) do
       {:ok, _pid} -> :ok
       {:error, :running} -> :ok
       {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
+    end
+  end
+
+  # allow/2 for one table: a Mnesia table makes the allowed process a holder, so
+  # the table stays out of the pool until it exits too.
+  defp share_checkout(grant, physical) do
+    case pool_table?(physical) do
+      true ->
+        case Server.hold(Map.put(grant, :physical, physical)) do
+          :ok -> :ok
+          :gone -> raise ArgumentError, "the checkout of #{inspect(grant.table)} has ended"
+        end
+
+      false ->
+        Server.register(Map.put(grant, :physical, physical))
     end
   end
 

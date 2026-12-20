@@ -11,7 +11,7 @@ already says this is "the one case ActiveMemory cannot isolate for you yet".
 
 ## Goal
 
-A test process checks out a private, empty copy of a table. Every call it makes
+A test process checks out its own empty copy of a table, which no other test can see. Every call it makes
 through the normal API (`MyApp.Tokens.Store.write/1`, `ActiveRepo.one/2`, and so
 on) goes to that copy. Tests that share the application's store can then run
 `async: true`, with no changes to application code.
@@ -127,8 +127,18 @@ which is slow. So Mnesia checkouts come from a pool:
 - Names look like `:"Elixir.MyApp.Person.Sandbox.3"`.
 - Each is created once with `record_name: MyApp.Person`, so records still start
   with the table module and every existing match pattern works unchanged.
-- On checkout a table is taken from the pool and cleared. When the owner exits,
-  a monitor returns it to the pool.
+- On checkout a table is taken from the pool and cleared.
+- A lent table has one owner and a set of holders: the owner, every process
+  given `allow/2`, and every task that has reached it through `$callers`. A
+  task becomes a holder through the server, which checks that the table is
+  still lent to the same owner, so a late lookup can't be handed a table that
+  has since gone to another test.
+- The table goes back to the pool only when its last holder exits. A process
+  that outlives its test keeps the orphaned table, isolated from every other
+  test, instead of reaching a table that has been lent again.
+- A table is never reused across server lifetimes: when the server starts, it
+  deletes every pool table it finds, left by an earlier server or an earlier VM,
+  so a pool table's configuration always comes from the code that made it.
 - The pool grows to the largest number of concurrent tests and no further, so
   the atom count stays bounded.
 - Tables are `ram_copies` on the local node only, whatever the shared table
@@ -148,7 +158,7 @@ it, and the owning `Store` process doesn't know about checkouts.
 | An ETS checkout | The test process | The test process exits | ETS, automatically |
 | A process's checkout map | That process's dictionary | The process exits | The runtime |
 | Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2` and `Server.register/1`) | The owner exits | The server, on the owner's `:DOWN` |
-| The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table when its owner's `:DOWN` arrives |
+| The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table and returns it to the pool when its last holder's `:DOWN` arrives, and deletes every pool table when it starts |
 
 `ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/1` as a
 child of `ActiveMemory.Supervisor`, so it is supervised and torn down with the
@@ -165,10 +175,11 @@ travels separately as `:error`.
 
 The server does not crash on an unexpected message (it logs it at `:debug`)
 or on a pool table it cannot clear (it logs a warning and drops that table from
-the pool). If it does crash and restart, its registry table goes with it:
-running tests then fail with an ETS `ArgumentError` from the missing registry,
-not with `NoCheckoutError`, and checkouts made after the restart work again.
-Pool tables that were lent are recreated or reused by name on the next checkout.
+the pool). If it does crash and restart, its registry table goes with it, and
+the new server deletes every pool table at start. Running tests then fail
+loudly: an ETS `ArgumentError` from the missing registry for a lookup, a Mnesia
+error for a table that no longer exists. None of them can reach another test's
+table, because the new server never hands out a name that an earlier one lent.
 
 ### Tasks a store spawns
 
