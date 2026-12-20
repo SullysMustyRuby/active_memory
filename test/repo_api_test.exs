@@ -215,6 +215,13 @@ defmodule ActiveMemory.RepoApiTest do
       assert_raise NotFoundError, fn -> PlanetStore.get_by!(%{name: "Pluto"}) end
     end
 
+    test "get_by!/1 names the query's fields, not its values, in the error" do
+      error = assert_raise NotFoundError, fn -> PlanetStore.get_by!(%{name: "Pluto"}) end
+
+      assert error.message =~ "fields [:name]"
+      refute error.message =~ "Pluto"
+    end
+
     test "get_by!/1 raises ArgumentError naming the reason for a field the table lacks" do
       assert_raise ArgumentError, ~r/could not read .*Planet: :query_schema_mismatch/, fn ->
         PlanetStore.get_by!(%{nonsense: true})
@@ -225,9 +232,13 @@ defmodule ActiveMemory.RepoApiTest do
       {:ok, _a} = PlanetStore.write(%Planet{name: "Mars", moons: 1})
       {:ok, _b} = PlanetStore.write(%Planet{name: "Mars", moons: 2})
 
-      assert_raise MultipleResultsError, ~r/Use select\/1/, fn ->
-        PlanetStore.get_by(%{name: "Mars"})
-      end
+      error =
+        assert_raise MultipleResultsError, ~r/Use select\/1/, fn ->
+          PlanetStore.get_by(%{name: "Mars"})
+        end
+
+      assert error.message =~ "fields [:name]"
+      refute error.message =~ "Mars"
     end
   end
 
@@ -269,10 +280,13 @@ defmodule ActiveMemory.RepoApiTest do
       assert_raise NotFoundError, fn -> PlanetStore.reload!(mars) end
     end
 
-    test "reload!/1 raises ArgumentError for a struct of another table" do
-      assert_raise ArgumentError, ~r/expected a .*Planet struct, got: %.*Comet/, fn ->
-        PlanetStore.reload!(%Comet{name: "Halley"})
-      end
+    test "reload!/1 raises ArgumentError for a struct of another table, without its fields" do
+      error =
+        assert_raise ArgumentError, ~r/expected a .*Planet struct, got: %.*Comet\{\}/, fn ->
+          PlanetStore.reload!(%Comet{name: "Halley"})
+        end
+
+      refute error.message =~ "Halley"
     end
 
     test "returns bad_schema for a struct from another table" do
@@ -400,7 +414,7 @@ defmodule ActiveMemory.RepoApiTest do
       assert {:error, reason} = MoonStore.select(%{planet: "Earth"})
       assert :no_exists == elem(reason, 0)
 
-      assert_raise ArgumentError, ~r/could not read .*Moon: \{:no_exists/, fn ->
+      assert_raise ArgumentError, ~r/could not read .*Moon: \{:no_exists, _\}$/, fn ->
         MoonStore.get!("Luna")
       end
     end

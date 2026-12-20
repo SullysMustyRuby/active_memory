@@ -303,7 +303,8 @@ defmodule ActiveMemory.Operations do
   end
 
   def reload!(struct, table) do
-    raise ArgumentError, "expected a #{inspect(table)} struct, got: #{inspect(struct)}"
+    raise ArgumentError,
+          "expected a #{inspect(table)} struct, got: #{ActiveMemory.Redact.record_shape(struct)}"
   end
 
   @doc """
@@ -461,9 +462,11 @@ defmodule ActiveMemory.Operations do
 
   # A bang read that fails for a reason other than :not_found: a query naming a
   # field the table lacks, or a backend failure. Raised rather than matched so the
-  # caller sees the reason instead of a CaseClauseError.
+  # caller sees the reason instead of a CaseClauseError. Only the reason's shape is
+  # shown: a backend's error term can carry a record or a query value.
   defp raise_read_error(table, reason) do
-    raise ArgumentError, "could not read #{inspect(table)}: #{inspect(reason)}"
+    raise ArgumentError,
+          "could not read #{inspect(table)}: #{ActiveMemory.Redact.message_shape(reason)}"
   end
 
   defp expired?(record, table) do

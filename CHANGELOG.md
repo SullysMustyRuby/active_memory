@@ -46,7 +46,18 @@ bump may carry a behavior change, and those are called out below.
   another table, or a storage failure; they now raise `ArgumentError` naming the
   reason.
 - **`Store`, `ActiveRepo` and the table heir log an unexpected message** at
-  `:debug` instead of dropping it silently.
+  `:debug` instead of dropping it silently. The log line shows the message's tag
+  (`{:token, _}`), never its contents.
+
+### Security
+
+- **Error messages and log lines no longer show record or query values.**
+  `ActiveMemory.NotFoundError` and `ActiveMemory.MultipleResultsError` put the
+  query's values in their message, so a failed `get_by!(%{token: token})` wrote the
+  token to the crash log. They now name the query's fields (`fields [:token]`); the
+  exception's `:query` field still holds the query for code that needs it. The new
+  `ArgumentError`s from the bang reads show a struct's module and an error's tag,
+  and the sandbox server's unexpected-message log shows the message's tag only.
 
 ### Fixed
 

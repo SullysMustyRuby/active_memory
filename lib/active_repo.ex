@@ -133,7 +133,7 @@ defmodule ActiveMemory.ActiveRepo do
 
         Logger.debug("ActiveMemory ActiveRepo ignored an unexpected message",
           active_repo: inspect(__MODULE__),
-          unexpected_message: inspect(message)
+          unexpected_message: ActiveMemory.Redact.message_shape(message)
         )
 
         {:noreply, state}

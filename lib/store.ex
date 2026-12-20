@@ -229,7 +229,7 @@ defmodule ActiveMemory.Store do
 
         Logger.debug("ActiveMemory store ignored an unexpected message",
           store: inspect(__MODULE__),
-          unexpected_message: inspect(message)
+          unexpected_message: ActiveMemory.Redact.message_shape(message)
         )
 
         {:noreply, state}

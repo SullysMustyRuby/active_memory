@@ -15,7 +15,8 @@ defmodule ActiveMemory.NotFoundError do
     query = Keyword.get(opts, :query)
 
     %__MODULE__{
-      message: "no record found in #{inspect(table)} matching #{inspect(query)}",
+      message:
+        "no record found in #{inspect(table)} matching #{ActiveMemory.Redact.query_shape(query)}",
       table: table,
       query: query
     }
@@ -41,7 +42,8 @@ defmodule ActiveMemory.MultipleResultsError do
 
     %__MODULE__{
       message:
-        "expected at most one record in #{inspect(table)} matching #{inspect(query)} " <>
+        "expected at most one record in #{inspect(table)} matching " <>
+          "#{ActiveMemory.Redact.query_shape(query)} " <>
           "but got #{count || "several"}. Use select/1 when many records are expected.",
       table: table,
       query: query,

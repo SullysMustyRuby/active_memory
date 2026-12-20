@@ -50,16 +50,17 @@ defmodule ActiveMemory.HandleInfoOrderingTest do
       pid = start_supervised!(PingStore)
       :ok = LogProbe.attach(:store_unexpected_message)
 
-      send(pid, :message_no_clause_handles)
+      send(pid, {:token, "s3cret"})
       # A call from this process is handled after the message it sent first.
       _state = PingStore.state()
 
+      # The message's tag, never its contents.
       assert_received {:logged,
                        %{
                          level: :debug,
                          meta: %{
                            store: "ActiveMemory.HandleInfoOrderingTest.PingStore",
-                           unexpected_message: ":message_no_clause_handles"
+                           unexpected_message: "{:token, _}"
                          }
                        }}
     end

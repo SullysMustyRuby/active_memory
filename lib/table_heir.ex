@@ -61,7 +61,7 @@ defmodule ActiveMemory.TableHeir do
 
   def handle_info(message, held_tables) do
     Logger.debug("ActiveMemory.TableHeir ignored an unexpected message",
-      unexpected_message: inspect(message)
+      unexpected_message: ActiveMemory.Redact.message_shape(message)
     )
 
     {:noreply, held_tables}

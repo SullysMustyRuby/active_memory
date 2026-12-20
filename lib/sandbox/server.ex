@@ -224,7 +224,7 @@ defmodule ActiveMemory.Sandbox.Server do
 
   def handle_info(message, state) do
     Logger.debug("ActiveMemory.Sandbox.Server ignored an unexpected message",
-      unexpected_message: inspect(message)
+      unexpected_message: ActiveMemory.Redact.message_shape(message)
     )
 
     {:noreply, state}

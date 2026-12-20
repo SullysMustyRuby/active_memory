@@ -81,6 +81,11 @@ These are wrong today, whatever is decided above.
    Fix: the same for `one` and `select`.
 5. **The `ActiveMemory.Table` docs say an index helps "the qlc query compiler".** ActiveMemory
    does not use qlc, and no read consults a Mnesia index (README, Planned Enhancements). Fix: say so.
+6. **Exceptions and log lines print values.** `NotFoundError` and `MultipleResultsError` put the
+   query's values in their message, so a failed `get_by!(%{token: t})` logs `t` in the crash
+   report; the sandbox server logged an unexpected message whole. SystemArchitectureStandards
+   puts "a secret, token, or payload in a log" at P0. Fix: show shapes only (a query's fields, a
+   struct's module, a message's tag), through one internal module, `ActiveMemory.Redact`.
 
 ## 4. Found along the way (not API)
 
@@ -127,6 +132,7 @@ Two pull requests, so the breaking one is small enough to review on its own:
 1. **Non-breaking:** hide the seven modules and the generated `create_table/0`; a `@spec` for
    `state/0` and `reload_seeds`; the bang functions raise `ArgumentError` on reasons other than
    `:not_found`; Mnesia `one` and `select` return `{:error, reason}` on an abort; the three silent
-   `handle_info/2` catch-alls log at `:debug`; the index docs say reads don't use indexes.
+   `handle_info/2` catch-alls log at `:debug`; the index docs say reads don't use indexes;
+   exceptions and log lines show shapes, never values (bug 6).
 2. **Breaking, for 0.10.0:** decisions A to C, with the "Upgrading from 0.9" section in the README
    and changelog.
