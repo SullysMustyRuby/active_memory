@@ -19,10 +19,9 @@ on) goes to that copy. Tests that share the application's store can then run
 ## Public API
 
 ```elixir
-# config/test.exs
-config :active_memory, sandbox: true
-
-# test_helper.exs needs nothing extra
+# test/test_helper.exs
+ActiveMemory.Sandbox.start()
+ExUnit.start()
 
 # in a test or setup block
 setup do
@@ -30,6 +29,10 @@ setup do
 end
 ```
 
+- `start(opts \\ [])`: turns the sandbox on for this VM and starts its server
+  under `ActiveMemory.Supervisor`. Called once, from `test_helper.exs`. No
+  application config: nothing outside the test helper has to know the sandbox
+  exists, and production never starts it.
 - `checkout(target, opts \\ [])`: `target` is a `Store`, an `ActiveRepo` (all
   its tables) or a `Table`. Creates a private, empty table for each, owned by
   the calling process. Returns `:ok`. Options:
@@ -42,8 +45,13 @@ end
 Processes started from the test with `Task`, and LiveView test processes,
 carry the test pid in `$callers` and find the checkout without `allow/3`.
 
-A process with no checkout uses the shared table, as today. Existing
-`async: false` tests keep working unchanged.
+Once the sandbox is started, a process with no checkout for a table raises
+`ActiveMemory.Sandbox.NoCheckoutError`, naming the table and pointing at
+`checkout/2`. A test that forgot to check out then fails loudly instead of
+quietly sharing state with other async tests. A test module that really wants
+the shared table, for example one that exercises the running `Store` process,
+calls `ActiveMemory.Sandbox.shared(target)` in its setup and runs
+`async: false`. Projects that never call `start/0` see no change at all.
 
 Name: `ActiveMemory.Sandbox`, matching `Ecto.Adapters.SQL.Sandbox`, which every
 Phoenix developer already knows. The README currently promises
@@ -66,19 +74,29 @@ Lookup order:
 1. the calling process's own checkout (process dictionary)
 2. checkouts of the pids in `$callers`, nearest first
 3. the allowances registry (a public ETS table owned by the sandbox)
-4. otherwise the table module itself, the shared table
+4. a table marked shared with `shared/1`: the table module itself
+5. otherwise raise `NoCheckoutError`
+
+When the sandbox isn't started, `resolve/1` skips all of this and returns the
+table module.
 
 The adapters call `resolve/1` before every `:ets` and `:mnesia` call. There are
 about 35 such calls today, in `Adapters.Ets`, `Adapters.Mnesia` and a few in
 `Operations`, `TableHeir` and `Store`. Schema lookups and struct building keep
 using the module, unchanged.
 
-### Zero cost when off
+### Cost when off
 
-`resolve/1` reads `Application.compile_env(:active_memory, :sandbox, false)`.
-When it's false, `resolve/1` compiles to the identity function, so production
-pays nothing. Mix compiles dependencies per environment, so setting it in
-`config/test.exs` only affects test builds.
+`start/0` sets a `:persistent_term` flag. `resolve/1` reads that flag first and,
+when it isn't set, returns the table module straight away. That is one
+`:persistent_term.get/2` per operation, a constant-time read with no copying,
+small next to the ETS or Mnesia call it precedes. The benchmark in the test
+plan checks this.
+
+I considered `Application.compile_env/3`, which would make `resolve/1` the
+identity function at compile time. ElixirStandards reserves `compile_env` for
+values that must be fixed at compile time, and this isn't one: the runtime flag
+costs almost nothing and keeps the sandbox out of application config entirely.
 
 ### ETS
 
@@ -108,6 +126,27 @@ Reads already filter expired records, so a checkout honours `ttl` exactly. The
 periodic sweep only runs on shared tables: a checkout is too short-lived to need
 it, and the owning `Store` process doesn't know about checkouts.
 
+### Who owns what
+
+| State | Owner | Ends when | Cleaned up by |
+|---|---|---|---|
+| The on/off flag | `Sandbox.start/0` (`:persistent_term`) | The VM stops | Nothing needed |
+| An ETS checkout | The test process | The test process exits | ETS, automatically |
+| A process's checkout map | That process's dictionary | The process exits | The runtime |
+| Allowances | `ActiveMemory.Sandbox.Server` (a protected ETS table) | The owner exits | The server, on the owner's `:DOWN` |
+| The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table when its owner's `:DOWN` arrives |
+
+`ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/0` as a
+child of `ActiveMemory.Supervisor`, so it is supervised and torn down with the
+application. It monitors checkout owners rather than linking to them, because
+it only needs to observe their exit. It sits on the checkout path only for
+allowances and Mnesia tables. ETS checkouts never touch it.
+
+If the server crashes and restarts, it loses its allowance table and its
+monitors. Running tests then lose their allowances and fail with
+`NoCheckoutError`, which is visible. Pool tables that were checked out stay
+checked out until the next `start/0`, which clears the whole pool.
+
 ### What stays shared
 
 `Store.state/0`, `reload_seeds/0` and the sweep act on the shared table. The
@@ -119,13 +158,51 @@ None to the public API. The adapter behaviour is internal (`@moduledoc false`).
 Code that calls `:ets` directly on a table module name still reaches the shared
 table. So the sandbox can ship before the API audit or with it.
 
+## Decision lists
+
+Answered against SystemArchitectureStandards and ElixirStandards `decisions.md`.
+
+**Before you add a dependency.** No new Hex package. The new modules are inside
+ActiveMemory and only test code calls them.
+
+**Before you start a process.** `ActiveMemory.Sandbox.Server` holds the
+allowances and the Mnesia pool, which several test processes share and which
+must outlive any one of them, so it needs a process. It is supervised by
+`ActiveMemory.Supervisor`, started only by `start/0`, and exits with the
+application. Its callbacks are short: an ETS insert, a monitor, or taking a
+table from the pool. Arrivals are bounded by the number of concurrent tests.
+Nothing correctness-critical lives in `terminate/2`. Tests use
+`start_supervised!` and `assert_receive`, never `Process.sleep`.
+
+**Before you add configuration.** None. The sandbox is switched on by calling
+`start/0` from the test helper.
+
+**Before you change behavior that already exists.** Every `:ets` and `:mnesia`
+call in the adapters, plus the few in `Operations`, `TableHeir` and `Store`,
+now passes through `resolve/1`. With the sandbox off, `resolve/1` returns the
+table module, so each of those calls receives the same argument as today. The
+pull request enumerates every changed call site. `TableHeir` and the TTL sweep
+only ever act on shared tables.
+
+**Failure defaults.** A missing checkout raises, because the alternative is a
+silent wrong answer: a test reading another test's records. A wrong
+`NoCheckoutError` is visible and has one fix.
+
+**Before you change a library's public API.** Additive: a new module, no
+changed callbacks, returns or defaults. The README's promised name changes from
+`ActiveMemory.Test` to `ActiveMemory.Sandbox`; that name never shipped.
+
+**Cost.** Atoms: one per Mnesia table per concurrent test, created once and
+reused, so at most `async test concurrency × Mnesia tables`. Per-operation cost
+with the sandbox off: one `:persistent_term` read.
+
 ## Open questions
 
 1. Name: `ActiveMemory.Sandbox` (proposed) or `ActiveMemory.Test` (in the README
    today)?
-2. Fallback: should a process with no checkout use the shared table (proposed,
-   keeps existing tests working) or raise, to catch tests that forgot to check
-   out? Could be a `mode: :strict` option later.
+2. Missing checkout: raise (proposed, the visible failure) or fall back to the
+   shared table (quieter, but a forgotten checkout leaks state between async
+   tests)?
 3. Should Mnesia checkouts use real Mnesia tables (proposed, same semantics as
    production) or private ETS tables (faster, but transactions differ)?
 4. Is `seed: true` wanted in the first version?
@@ -140,5 +217,11 @@ table. So the sandbox can ship before the API audit or with it.
 - The checkout is empty to start, and gone after the owning process exits
   (ETS), or back in the pool and cleared (Mnesia).
 - `ttl` and `withdraw/1` behave the same in a checkout as on the shared table.
-- With `sandbox: false`, `resolve/1` returns the table module (no lookup).
-- The existing suite passes unchanged with the sandbox off and on.
+- A process with no checkout raises `NoCheckoutError` once the sandbox is
+  started; after `shared/1` it reaches the shared table.
+- Without `start/0`, `resolve/1` returns the table module.
+- A Benchee run of `one/1` with the sandbox off, against `main`, shows no
+  measurable difference.
+- Each new test fails against a one-predicate mutant of the code it covers, per
+  the verification pass.
+- The existing suite passes unchanged.
