@@ -1,6 +1,6 @@
 # Design: test sandbox
 
-Status: draft for review. Roadmap step 10 (v0.10).
+Status: decided, ready to build. Roadmap step 10 (v0.10).
 
 ## Problem
 
@@ -32,12 +32,13 @@ end
 - `start(opts \\ [])`: turns the sandbox on for this VM and starts its server
   under `ActiveMemory.Supervisor`. Called once, from `test_helper.exs`. No
   application config: nothing outside the test helper has to know the sandbox
-  exists, and production never starts it.
-- `checkout(target, opts \\ [])`: `target` is a `Store`, an `ActiveRepo` (all
+  exists, and production never starts it. Options:
+  - `on_missing_checkout: :raise` (default) or `:shared`. See below.
+- `checkout(target)`: `target` is a `Store`, an `ActiveRepo` (all
   its tables) or a `Table`. Creates a private, empty table for each, owned by
-  the calling process. Returns `:ok`. Options:
-  - `seed: true` runs the store's seeds into the checkout, for tests that need
-    the boot-time data.
+  the calling process. Returns `:ok`.
+- `shared(target)`: marks the target's tables as shared for the calling
+  process, so it uses the real table instead of a checkout.
 - `allow(target, owner_pid, allowed_pid)`: lets another process use the
   owner's checkout, for processes that don't inherit the test's `$callers`.
 - No `checkin` call: a checkout ends when the owning process exits.
@@ -45,13 +46,21 @@ end
 Processes started from the test with `Task`, and LiveView test processes,
 carry the test pid in `$callers` and find the checkout without `allow/3`.
 
-Once the sandbox is started, a process with no checkout for a table raises
-`ActiveMemory.Sandbox.NoCheckoutError`, naming the table and pointing at
-`checkout/2`. A test that forgot to check out then fails loudly instead of
-quietly sharing state with other async tests. A test module that really wants
-the shared table, for example one that exercises the running `Store` process,
-calls `ActiveMemory.Sandbox.shared(target)` in its setup and runs
-`async: false`. Projects that never call `start/0` see no change at all.
+By default, once the sandbox is started, a process with no checkout for a
+table raises `ActiveMemory.Sandbox.NoCheckoutError`, naming the table and
+pointing at `checkout/1`. A test that forgot to check out then fails loudly
+instead of quietly sharing state with other async tests. A test module that
+really wants the shared table, for example one that exercises the running
+`Store` process, calls `ActiveMemory.Sandbox.shared(target)` in its setup and
+runs `async: false`.
+
+`start(on_missing_checkout: :shared)` makes the shared table the fallback
+instead, for a suite adopting the sandbox gradually: existing tests keep
+working untouched while new tests check out. The cost is that a forgotten
+checkout goes unnoticed, so the docs recommend switching back to `:raise` once
+every test that writes through a store checks out.
+
+Projects that never call `start/1` see no change at all.
 
 Name: `ActiveMemory.Sandbox`, matching `Ecto.Adapters.SQL.Sandbox`, which every
 Phoenix developer already knows. The README currently promises
@@ -75,7 +84,8 @@ Lookup order:
 2. checkouts of the pids in `$callers`, nearest first
 3. the allowances registry (a public ETS table owned by the sandbox)
 4. a table marked shared with `shared/1`: the table module itself
-5. otherwise raise `NoCheckoutError`
+5. otherwise, with `on_missing_checkout: :raise`, raise `NoCheckoutError`;
+   with `:shared`, the table module itself
 
 When the sandbox isn't started, `resolve/1` skips all of this and returns the
 table module.
@@ -87,7 +97,7 @@ using the module, unchanged.
 
 ### Cost when off
 
-`start/0` sets a `:persistent_term` flag. `resolve/1` reads that flag first and,
+`start/1` sets a `:persistent_term` flag. `resolve/1` reads that flag first and,
 when it isn't set, returns the table module straight away. That is one
 `:persistent_term.get/2` per operation, a constant-time read with no copying,
 small next to the ETS or Mnesia call it precedes. The benchmark in the test
@@ -130,13 +140,13 @@ it, and the owning `Store` process doesn't know about checkouts.
 
 | State | Owner | Ends when | Cleaned up by |
 |---|---|---|---|
-| The on/off flag | `Sandbox.start/0` (`:persistent_term`) | The VM stops | Nothing needed |
+| The on/off flag | `Sandbox.start/1` (`:persistent_term`) | The VM stops | Nothing needed |
 | An ETS checkout | The test process | The test process exits | ETS, automatically |
 | A process's checkout map | That process's dictionary | The process exits | The runtime |
 | Allowances | `ActiveMemory.Sandbox.Server` (a protected ETS table) | The owner exits | The server, on the owner's `:DOWN` |
 | The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table when its owner's `:DOWN` arrives |
 
-`ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/0` as a
+`ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/1` as a
 child of `ActiveMemory.Supervisor`, so it is supervised and torn down with the
 application. It monitors checkout owners rather than linking to them, because
 it only needs to observe their exit. It sits on the checkout path only for
@@ -145,7 +155,7 @@ allowances and Mnesia tables. ETS checkouts never touch it.
 If the server crashes and restarts, it loses its allowance table and its
 monitors. Running tests then lose their allowances and fail with
 `NoCheckoutError`, which is visible. Pool tables that were checked out stay
-checked out until the next `start/0`, which clears the whole pool.
+checked out until the next `start/1`, which clears the whole pool.
 
 ### What stays shared
 
@@ -168,14 +178,15 @@ ActiveMemory and only test code calls them.
 **Before you start a process.** `ActiveMemory.Sandbox.Server` holds the
 allowances and the Mnesia pool, which several test processes share and which
 must outlive any one of them, so it needs a process. It is supervised by
-`ActiveMemory.Supervisor`, started only by `start/0`, and exits with the
+`ActiveMemory.Supervisor`, started only by `start/1`, and exits with the
 application. Its callbacks are short: an ETS insert, a monitor, or taking a
 table from the pool. Arrivals are bounded by the number of concurrent tests.
 Nothing correctness-critical lives in `terminate/2`. Tests use
 `start_supervised!` and `assert_receive`, never `Process.sleep`.
 
-**Before you add configuration.** None. The sandbox is switched on by calling
-`start/0` from the test helper.
+**Before you add configuration.** No application config. The sandbox and its
+one option are set by calling `start/1` from the test helper, read once into
+the `:persistent_term` flag.
 
 **Before you change behavior that already exists.** Every `:ets` and `:mnesia`
 call in the adapters, plus the few in `Operations`, `TableHeir` and `Store`,
@@ -184,9 +195,11 @@ table module, so each of those calls receives the same argument as today. The
 pull request enumerates every changed call site. `TableHeir` and the TTL sweep
 only ever act on shared tables.
 
-**Failure defaults.** A missing checkout raises, because the alternative is a
-silent wrong answer: a test reading another test's records. A wrong
-`NoCheckoutError` is visible and has one fix.
+**Failure defaults.** A missing checkout raises by default, because the
+alternative is a silent wrong answer: a test reading another test's records. A
+wrong `NoCheckoutError` is visible and has one fix. `on_missing_checkout:
+:shared` is an explicit opt-in for gradual adoption, chosen in the test helper
+where a reader sees it.
 
 **Before you change a library's public API.** Additive: a new module, no
 changed callbacks, returns or defaults. The README's promised name changes from
@@ -196,16 +209,15 @@ changed callbacks, returns or defaults. The README's promised name changes from
 reused, so at most `async test concurrency × Mnesia tables`. Per-operation cost
 with the sandbox off: one `:persistent_term` read.
 
-## Open questions
+## Decided
 
-1. Name: `ActiveMemory.Sandbox` (proposed) or `ActiveMemory.Test` (in the README
-   today)?
-2. Missing checkout: raise (proposed, the visible failure) or fall back to the
-   shared table (quieter, but a forgotten checkout leaks state between async
-   tests)?
-3. Should Mnesia checkouts use real Mnesia tables (proposed, same semantics as
-   production) or private ETS tables (faster, but transactions differ)?
-4. Is `seed: true` wanted in the first version?
+1. Name: `ActiveMemory.Sandbox`. The README's `ActiveMemory.Test` is updated
+   with the sandbox.
+2. Missing checkout: raise by default; `start(on_missing_checkout: :shared)`
+   falls back to the shared table.
+3. Mnesia checkouts are real Mnesia tables from the pool, so Mnesia tests run
+   with production semantics.
+4. `seed: true` is left out of the first version and added if someone asks.
 
 ## Test plan
 
@@ -218,8 +230,9 @@ with the sandbox off: one `:persistent_term` read.
   (ETS), or back in the pool and cleared (Mnesia).
 - `ttl` and `withdraw/1` behave the same in a checkout as on the shared table.
 - A process with no checkout raises `NoCheckoutError` once the sandbox is
-  started; after `shared/1` it reaches the shared table.
-- Without `start/0`, `resolve/1` returns the table module.
+  started; after `shared/1` it reaches the shared table; with
+  `on_missing_checkout: :shared` it reaches the shared table without raising.
+- Without `start/1`, `resolve/1` returns the table module.
 - A Benchee run of `one/1` with the sandbox off, against `main`, shows no
   measurable difference.
 - Each new test fails against a one-predicate mutant of the code it covers, per
