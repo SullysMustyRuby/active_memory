@@ -242,8 +242,13 @@ defmodule ActiveMemory.Store do
         GenServer.start_link(__MODULE__, options, name: __MODULE__)
       end
 
+      @doc false
+      def __table__, do: @table
+
       @impl true
       def init(_) do
+        :ok = ActiveMemory.Sandbox.__use_shared__([@table])
+
         with {:ok, table_status} <- create_table(),
              {:ok, :seed_success} <- __maybe_run_seeds__(table_status),
              {:ok, _result} <-

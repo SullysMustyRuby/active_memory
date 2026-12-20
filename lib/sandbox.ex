@@ -1,0 +1,241 @@
+defmodule ActiveMemory.Sandbox do
+  @moduledoc """
+  Per-test table isolation, so tests that write through an application's store
+  can run `async: true`.
+
+  Start the sandbox once, in `test/test_helper.exs`:
+
+      ActiveMemory.Sandbox.start()
+      ExUnit.start()
+
+  Then check out the tables a test uses:
+
+      setup do
+        ActiveMemory.Sandbox.checkout(MyApp.Tokens.Store)
+      end
+
+  A checkout is a private, empty table owned by the test process. Every call the
+  test makes through the normal API (`MyApp.Tokens.Store.write/1`,
+  `MyApp.ActiveRepo.one/2`, and so on) goes to it, and it disappears when the
+  test process exits. Processes started from the test with `Task`, and LiveView
+  test processes, carry the test's pid in `$callers` and use the same checkout.
+  Any other process needs `allow/3`.
+
+  ## A process with no checkout
+
+  By default it raises `ActiveMemory.Sandbox.NoCheckoutError`, so a test that
+  forgot to check out fails instead of reading another test's records. To adopt
+  the sandbox gradually, start it with `on_missing_checkout: :shared`: a process
+  with no checkout then uses the real table, as it would without the sandbox.
+
+  A test that needs the real table, for example to exercise the running `Store`
+  process, calls `shared/1` and runs `async: false`.
+
+  ## What stays shared
+
+  The `Store` and `ActiveRepo` processes always use the real tables, so seeds,
+  `before_init`, `reload_seeds/0`, `state/0` and the TTL sweep act on them, not on
+  a checkout. Reads in a checkout still never return an expired record.
+
+  Projects that never call `start/1` see no change.
+  """
+
+  alias ActiveMemory.Sandbox.{NoCheckoutError, Server}
+
+  @mode_key {__MODULE__, :on_missing_checkout}
+  @modes [:raise, :shared]
+  @registry ActiveMemory.Sandbox.Registry
+
+  @doc false
+  # Called by a Store or ActiveRepo process as it starts: the process that owns
+  # the real tables keeps using them whatever the sandbox does.
+  @spec __use_shared__(list(module())) :: :ok
+  def __use_shared__(tables) do
+    Enum.each(tables, &Process.put({__MODULE__, &1}, :shared))
+  end
+
+  @doc """
+  Let `allowed_pid` use the checkout `owner_pid` holds for `target`.
+
+  For processes that don't carry the owner's pid in `$callers`. `target` is a
+  `Store`, an `ActiveRepo` or a `Table`. The allowance ends when the owner exits.
+
+      ActiveMemory.Sandbox.allow(MyApp.Tokens.Store, self(), worker_pid)
+  """
+  @spec allow(module(), pid(), pid()) :: :ok
+  def allow(target, owner_pid, allowed_pid) do
+    ensure_started!()
+
+    Enum.each(tables!(target), fn table ->
+      physical = checkout_of!(owner_pid, table)
+      :ets.insert(@registry, {{allowed_pid, table}, physical, owner_pid})
+    end)
+
+    Server.monitor(owner_pid)
+  end
+
+  @doc """
+  Give the calling process a private, empty copy of each table of `target`.
+
+  `target` is a `Store`, an `ActiveRepo` (all its tables) or a `Table`. Returns
+  `:ok`, so it can be the last expression of a `setup` block.
+  """
+  @spec checkout(module()) :: :ok
+  def checkout(target) do
+    ensure_started!()
+    owner_pid = self()
+
+    Enum.each(tables!(target), fn table ->
+      physical = new_table(table)
+      Process.put({__MODULE__, table}, physical)
+      :ets.insert(@registry, {{owner_pid, table}, physical, owner_pid})
+    end)
+
+    Server.monitor(owner_pid)
+  end
+
+  @doc false
+  # The physical table that `table` names for the calling process. Without the
+  # sandbox this is `table` itself.
+  @spec resolve(module()) :: module() | :ets.tid()
+  def resolve(table) do
+    case :persistent_term.get(@mode_key, nil) do
+      nil -> table
+      mode -> find(table, mode)
+    end
+  end
+
+  @doc """
+  Make the calling process use the real tables of `target`, not a checkout.
+
+  For a test that exercises the running `Store` process or the shared seeds.
+  Such a test module runs `async: false`.
+  """
+  @spec shared(module()) :: :ok
+  def shared(target) do
+    ensure_started!()
+    owner_pid = self()
+
+    Enum.each(tables!(target), fn table ->
+      Process.put({__MODULE__, table}, :shared)
+      :ets.insert(@registry, {{owner_pid, table}, :shared, owner_pid})
+    end)
+
+    Server.monitor(owner_pid)
+  end
+
+  @doc """
+  Turn the sandbox on for this VM. Call it once, from `test/test_helper.exs`.
+
+  ## Options
+
+    * `:on_missing_checkout` - `:raise` (the default) raises
+      `ActiveMemory.Sandbox.NoCheckoutError` when a process uses a table it has
+      not checked out; `:shared` uses the real table instead.
+  """
+  @spec start(keyword()) :: :ok
+  def start(opts \\ []) do
+    mode = Keyword.get(opts, :on_missing_checkout, :raise)
+
+    unless mode in @modes do
+      raise ArgumentError,
+            "expected :on_missing_checkout to be one of #{inspect(@modes)}, got: #{inspect(mode)}"
+    end
+
+    :ok = start_server()
+    :persistent_term.put(@mode_key, mode)
+  end
+
+  @doc false
+  # Turns the sandbox off again. For the sandbox's own tests, which must leave
+  # the VM as they found it.
+  @spec stop() :: :ok
+  def stop do
+    :persistent_term.erase(@mode_key)
+    _ = Supervisor.terminate_child(ActiveMemory.Supervisor, Server)
+    _ = Supervisor.delete_child(ActiveMemory.Supervisor, Server)
+    :ok
+  end
+
+  defp checkout_of!(owner_pid, table) do
+    case :ets.lookup(@registry, {owner_pid, table}) do
+      [{_key, physical, ^owner_pid}] ->
+        physical
+
+      _none ->
+        raise ArgumentError,
+              "#{inspect(owner_pid)} has no checkout of #{inspect(table)} to allow"
+    end
+  end
+
+  defp ensure_started! do
+    unless :persistent_term.get(@mode_key, nil) do
+      raise ArgumentError,
+            "the ActiveMemory sandbox is not started; call ActiveMemory.Sandbox.start/1 " <>
+              "in test/test_helper.exs"
+    end
+  end
+
+  defp find(table, mode) do
+    case Process.get({__MODULE__, table}) do
+      nil -> find_registered(table, [self() | Process.get(:"$callers", [])], mode)
+      found -> physical(found, table)
+    end
+  end
+
+  defp find_registered(table, [], :raise), do: raise(NoCheckoutError, table: table)
+
+  defp find_registered(table, [], :shared), do: table
+
+  defp find_registered(table, [pid | pids], mode) do
+    case :ets.lookup(@registry, {pid, table}) do
+      [{_key, found, _owner_pid}] -> physical(found, table)
+      [] -> find_registered(table, pids, mode)
+    end
+  end
+
+  defp new_table(table) do
+    case table.__attributes__(:adapter) do
+      ActiveMemory.Adapters.Ets ->
+        # Unnamed and without an heir: the table id is all the sandbox needs, and
+        # a checkout must die with its test.
+        :ets.new(table, table.__attributes__(:table_options))
+
+      adapter ->
+        raise ArgumentError,
+              "the sandbox does not support #{inspect(adapter)} tables yet: #{inspect(table)}"
+    end
+  end
+
+  defp physical(:shared, table), do: table
+
+  defp physical(physical, _table), do: physical
+
+  defp start_server do
+    case Supervisor.start_child(ActiveMemory.Supervisor, Server) do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+      {:error, :already_present} -> restart_server()
+      {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
+    end
+  end
+
+  defp restart_server do
+    case Supervisor.restart_child(ActiveMemory.Supervisor, Server) do
+      {:ok, _pid} -> :ok
+      {:error, :running} -> :ok
+      {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
+    end
+  end
+
+  defp tables!(target) do
+    Code.ensure_loaded!(target)
+
+    cond do
+      function_exported?(target, :__tables__, 0) -> target.__tables__()
+      function_exported?(target, :__table__, 0) -> [target.__table__()]
+      function_exported?(target, :__attributes__, 1) -> [target]
+      true -> raise ArgumentError, "not a Store, an ActiveRepo or a Table: #{inspect(target)}"
+    end
+  end
+end

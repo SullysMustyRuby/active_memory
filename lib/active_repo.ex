@@ -146,8 +146,13 @@ defmodule ActiveMemory.ActiveRepo do
         GenServer.start_link(__MODULE__, options, name: __MODULE__)
       end
 
+      @doc false
+      def __tables__, do: @tables
+
       @impl true
       def init(_) do
+        :ok = ActiveMemory.Sandbox.__use_shared__(@tables)
+
         with :ok <- __setup_tables__(),
              {:ok, initial_state} <- __initial_state__() do
           __schedule_sweep__()

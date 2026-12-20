@@ -1,0 +1,224 @@
+defmodule ActiveMemory.SandboxTest do
+  # The sandbox flag is VM-wide, so these tests turn it on and off around each
+  # test and cannot share the VM with async tests.
+  use ExUnit.Case, async: false
+
+  alias ActiveMemory.Sandbox
+  alias ActiveMemory.Sandbox.NoCheckoutError
+  alias Test.Support.Dogs.Dog
+  alias Test.Support.Dogs.Store, as: DogStore
+  alias Test.Support.Multi.{Gizmo, Widget}
+  alias Test.Support.ProcessHelper
+
+  defmodule EtsRepo do
+    use ActiveMemory.ActiveRepo, tables: [Test.Support.Multi.Widget, Test.Support.Multi.Gizmo]
+  end
+
+  setup do
+    # DogStore's before_init writes "Blue" to the real Dog table, so a checkout
+    # that leaked through to the real table would see it.
+    ProcessHelper.stop(DogStore)
+    {:ok, _pid} = DogStore.start_link()
+    assert {:ok, %Dog{name: "Blue"}} = DogStore.one(%{name: "Blue"})
+
+    :ok = Sandbox.start()
+
+    on_exit(fn ->
+      Sandbox.stop()
+      ProcessHelper.stop(DogStore)
+
+      # The table heir keeps the real table after the store stops; other test
+      # modules expect no Dog table to exist.
+      case :ets.whereis(Dog) do
+        :undefined -> :ok
+        _table_ref -> :ets.delete(Dog)
+      end
+    end)
+
+    :ok
+  end
+
+  describe "__use_shared__/1" do
+    test "makes the calling process use the real table" do
+      result =
+        run_without_callers(fn ->
+          :ok = Sandbox.__use_shared__([Dog])
+          DogStore.one(%{name: "Blue"})
+        end)
+
+      assert {:ok, %Dog{name: "Blue"}} = result
+    end
+  end
+
+  describe "allow/3" do
+    test "lets a process without the owner in $callers use the owner's checkout" do
+      :ok = Sandbox.checkout(DogStore)
+      {:ok, _dog} = DogStore.write(%Dog{name: "gem"})
+      test_pid = self()
+
+      task =
+        Task.async(fn ->
+          Process.delete(:"$callers")
+          send(test_pid, {:ready, self()})
+          assert_receive :go
+          DogStore.all()
+        end)
+
+      assert_receive {:ready, task_pid}
+      :ok = Sandbox.allow(DogStore, test_pid, task_pid)
+      send(task_pid, :go)
+
+      assert [%Dog{name: "gem"}] = Task.await(task)
+    end
+
+    test "a process that is not allowed has no checkout" do
+      :ok = Sandbox.checkout(DogStore)
+
+      assert :raised =
+               run_without_callers(fn ->
+                 try do
+                   DogStore.all()
+                 rescue
+                   NoCheckoutError -> :raised
+                 end
+               end)
+    end
+
+    test "raises when the owner has no checkout" do
+      assert_raise ArgumentError, ~r/no checkout/, fn ->
+        Sandbox.allow(DogStore, self(), self())
+      end
+    end
+  end
+
+  describe "checkout/1" do
+    test "gives the caller an empty table, apart from the real one" do
+      :ok = Sandbox.checkout(DogStore)
+
+      assert [] == DogStore.all()
+      assert 0 == DogStore.count()
+    end
+
+    test "writes and reads go to the checkout" do
+      :ok = Sandbox.checkout(DogStore)
+
+      {:ok, _dog} = DogStore.write(%Dog{name: "gem", breed: "Lab"})
+
+      assert {:ok, %Dog{breed: "Lab"}} = DogStore.one(%{name: "gem"})
+      assert {:ok, %Dog{name: "gem"}} = DogStore.withdraw(%{name: "gem"})
+      assert [] == DogStore.all()
+
+      Sandbox.shared(DogStore)
+      assert {:error, :not_found} = DogStore.one(%{name: "gem"})
+    end
+
+    test "two processes' checkouts do not see each other's records" do
+      reads =
+        ["Lab", "Husky"]
+        |> Enum.map(fn breed ->
+          Task.async(fn ->
+            :ok = Sandbox.checkout(DogStore)
+            {:ok, _dog} = DogStore.write(%Dog{name: "gem", breed: breed})
+            {breed, DogStore.all()}
+          end)
+        end)
+        |> Task.await_many()
+
+      assert [{"Lab", [%Dog{breed: "Lab"}]}, {"Husky", [%Dog{breed: "Husky"}]}] = reads
+    end
+
+    test "a Task started by the test uses the test's checkout" do
+      :ok = Sandbox.checkout(DogStore)
+
+      {:ok, _dog} = Task.await(Task.async(fn -> DogStore.write(%Dog{name: "gem"}) end))
+
+      assert {:ok, %Dog{name: "gem"}} = DogStore.one(%{name: "gem"})
+    end
+
+    test "the checkout is deleted when its owner exits" do
+      task =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(DogStore)
+          Sandbox.resolve(Dog)
+        end)
+
+      ref = Process.monitor(task.pid)
+      tid = Task.await(task)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+      assert :undefined == :ets.info(tid)
+    end
+
+    test "checks out every table of an ActiveRepo" do
+      :ok = Sandbox.checkout(EtsRepo)
+
+      for table <- [Widget, Gizmo] do
+        assert is_reference(Sandbox.resolve(table))
+        assert [] == EtsRepo.all(table)
+      end
+    end
+
+    test "raises when the sandbox is not started" do
+      Sandbox.stop()
+
+      assert_raise ArgumentError, ~r/not started/, fn -> Sandbox.checkout(DogStore) end
+    end
+  end
+
+  describe "resolve/1" do
+    test "returns the table itself when the sandbox is not started" do
+      Sandbox.stop()
+
+      assert Dog == Sandbox.resolve(Dog)
+    end
+
+    test "returns the caller's checkout" do
+      :ok = Sandbox.checkout(DogStore)
+
+      assert is_reference(Sandbox.resolve(Dog))
+    end
+
+    test "raises NoCheckoutError with no checkout by default" do
+      assert_raise NoCheckoutError, ~r/Test.Support.Dogs.Dog/, fn -> Sandbox.resolve(Dog) end
+    end
+
+    test "returns the real table with no checkout in on_missing_checkout: :shared mode" do
+      Sandbox.stop()
+      :ok = Sandbox.start(on_missing_checkout: :shared)
+
+      assert Dog == Sandbox.resolve(Dog)
+      assert {:ok, %Dog{name: "Blue"}} = DogStore.one(%{name: "Blue"})
+    end
+  end
+
+  describe "shared/1" do
+    test "makes the caller use the real table" do
+      :ok = Sandbox.shared(DogStore)
+
+      assert Dog == Sandbox.resolve(Dog)
+      assert {:ok, %Dog{name: "Blue"}} = DogStore.one(%{name: "Blue"})
+    end
+  end
+
+  describe "start/1" do
+    test "raises for an unknown on_missing_checkout value" do
+      assert_raise ArgumentError, ~r/on_missing_checkout/, fn ->
+        Sandbox.start(on_missing_checkout: :ignore)
+      end
+    end
+
+    test "can be called again while started" do
+      assert :ok = Sandbox.start()
+    end
+  end
+
+  # Runs `fun` in a process that does not carry this test in `$callers`, so it
+  # has no checkout unless it makes one.
+  defp run_without_callers(fun) do
+    Task.async(fn ->
+      Process.delete(:"$callers")
+      fun.()
+    end)
+    |> Task.await()
+  end
+end

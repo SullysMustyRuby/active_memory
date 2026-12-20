@@ -6,7 +6,7 @@ defmodule ActiveMemory.Adapters.Ets do
   alias ActiveMemory.Adapters.Adapter
   alias ActiveMemory.Adapters.Ets.Helpers
   alias ActiveMemory.Query.{MatchGuards, MatchSpec}
-  alias ActiveMemory.TableHeir
+  alias ActiveMemory.{Sandbox, TableHeir}
 
   @behaviour Adapter
 
@@ -19,7 +19,9 @@ defmodule ActiveMemory.Adapters.Ets do
   """
   @spec all(atom()) :: list(map())
   def all(table) do
-    :ets.tab2list(table)
+    table
+    |> Sandbox.resolve()
+    |> :ets.tab2list()
     |> Task.async_stream(fn record -> to_struct(record, table) end)
     |> Enum.into([], fn {:ok, struct} -> struct end)
   end
@@ -32,7 +34,7 @@ defmodule ActiveMemory.Adapters.Ets do
   ```
   """
   @spec count(atom()) :: non_neg_integer()
-  def count(table), do: :ets.info(table, :size)
+  def count(table), do: table |> Sandbox.resolve() |> :ets.info(:size)
 
   @doc """
   Create a table in ETS using an ActiveMemory.Table.
@@ -73,7 +75,7 @@ defmodule ActiveMemory.Adapters.Ets do
   @spec delete(map(), atom()) :: :ok | {:error, any()}
   def delete(struct, table) do
     with ets_tuple when is_tuple(ets_tuple) <- to_tuple(struct),
-         true <- :ets.delete_object(table, ets_tuple) do
+         true <- :ets.delete_object(Sandbox.resolve(table), ets_tuple) do
       :ok
     else
       _ -> {:error, :delete_failure}
@@ -89,7 +91,7 @@ defmodule ActiveMemory.Adapters.Ets do
   """
   @spec delete_all(atom()) :: :ok
   def delete_all(table) do
-    true = :ets.delete_all_objects(table)
+    true = table |> Sandbox.resolve() |> :ets.delete_all_objects()
     :ok
   end
 
@@ -173,7 +175,8 @@ defmodule ActiveMemory.Adapters.Ets do
   def withdraw(query, table) do
     with {:ok, struct} <- one(query, table),
          {pattern, guards} <- MatchGuards.exact(to_tuple(struct)),
-         count when count >= 1 <- :ets.select_delete(table, [{pattern, guards, [true]}]) do
+         count when count >= 1 <-
+           :ets.select_delete(Sandbox.resolve(table), [{pattern, guards, [true]}]) do
       {:ok, struct}
     else
       0 -> {:error, :not_found}
@@ -192,7 +195,7 @@ defmodule ActiveMemory.Adapters.Ets do
   def write(struct, table) do
     with ets_tuple when is_tuple(ets_tuple) <-
            to_tuple(struct),
-         true <- :ets.insert(table, ets_tuple) do
+         true <- :ets.insert(Sandbox.resolve(table), ets_tuple) do
       {:ok, struct}
     else
       false -> {:error, :write_fail}
@@ -219,7 +222,7 @@ defmodule ActiveMemory.Adapters.Ets do
   end
 
   defp match_query({pattern, guards}, table) do
-    :ets.select(table, [{pattern, guards, [:"$_"]}])
+    :ets.select(Sandbox.resolve(table), [{pattern, guards, [:"$_"]}])
   end
 
   defp recover_table(table) do
@@ -238,7 +241,7 @@ defmodule ActiveMemory.Adapters.Ets do
     match_head = :erlang.apply(table, :__attributes__, [:match_head])
 
     match_query = MatchSpec.build(query, query_map, match_head)
-    :ets.select(table, match_query)
+    :ets.select(Sandbox.resolve(table), match_query)
   end
 
   defp to_struct(records, table) when is_list(records) do
