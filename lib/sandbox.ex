@@ -45,9 +45,11 @@ defmodule ActiveMemory.Sandbox do
   ## Telemetry
 
   `[:active_memory, :sandbox, :pool_table_dropped]` is emitted, with measurement
-  `%{count: 1}` and metadata `:table`, `:pool_table` and `:reason`, when a Mnesia
-  pool table could not be created or cleared and was taken out of the pool. The
-  checkout that hit it raises; later checkouts use a new pool table.
+  `%{count: 1}`, when a Mnesia pool table could not be created or cleared and was
+  taken out of the pool. Metadata: `:table` (the table module), `:pool_table`
+  (the pool table's name), `:reason` (`:create_failed` or `:clear_failed`, a
+  fixed set that is safe to tag a metric with) and `:error` (Mnesia's own error
+  term). The checkout that hit it raises; later checkouts use a new pool table.
 
   Projects that never call `start/1` see no change.
   """
@@ -79,6 +81,8 @@ defmodule ActiveMemory.Sandbox do
   def allow(target, allowed_pid) do
     ensure_started!()
     owner_pid = self()
+    # Monitored first, so the rows are cleaned up even if a later table raises.
+    :ok = Server.monitor(owner_pid)
 
     Enum.each(tables!(target), fn table ->
       physical = checkout_of!(owner_pid, table)
@@ -86,8 +90,6 @@ defmodule ActiveMemory.Sandbox do
       :ok =
         Server.register(%{pid: allowed_pid, owner: owner_pid, table: table, physical: physical})
     end)
-
-    Server.monitor(owner_pid)
   end
 
   @doc """
@@ -100,14 +102,15 @@ defmodule ActiveMemory.Sandbox do
   def checkout(target) do
     ensure_started!()
     owner_pid = self()
+    # Monitored first, so a checkout made before a later table raises is still
+    # cleaned up when the owner exits.
+    :ok = Server.monitor(owner_pid)
 
     Enum.each(tables!(target), fn table ->
       physical = new_table(table)
       Process.put({__MODULE__, table}, physical)
       :ok = Server.register(%{pid: owner_pid, owner: owner_pid, table: table, physical: physical})
     end)
-
-    Server.monitor(owner_pid)
   end
 
   @doc false
@@ -131,13 +134,12 @@ defmodule ActiveMemory.Sandbox do
   def shared(target) do
     ensure_started!()
     owner_pid = self()
+    :ok = Server.monitor(owner_pid)
 
     Enum.each(tables!(target), fn table ->
       Process.put({__MODULE__, table}, :shared)
       :ok = Server.register(%{pid: owner_pid, owner: owner_pid, table: table, physical: :shared})
     end)
-
-    Server.monitor(owner_pid)
   end
 
   @doc """

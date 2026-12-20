@@ -32,15 +32,15 @@ defmodule ActiveMemory.Sandbox.Server do
   def checkout_mnesia(table, owner_pid) do
     {action, name} = GenServer.call(__MODULE__, {:reserve_mnesia, table, owner_pid})
 
-    with :ok <- prepare(action, name, table),
-         {:atomic, :ok} <- :mnesia.clear_table(name) do
+    with {:create, :ok} <- {:create, prepare(action, name, table)},
+         {:clear, {:atomic, :ok}} <- {:clear, :mnesia.clear_table(name)} do
       name
     else
-      failure ->
-        reason = failure_reason(failure)
-        :ok = GenServer.call(__MODULE__, {:drop_mnesia, name, reason})
+      {:create, {:error, error}} ->
+        drop_and_raise(%{table: table, pool_table: name, reason: :create_failed, error: error})
 
-        raise "could not check out a Mnesia table for #{inspect(table)}: #{inspect(reason)}"
+      {:clear, {:aborted, error}} ->
+        drop_and_raise(%{table: table, pool_table: name, reason: :clear_failed, error: error})
     end
   end
 
@@ -99,9 +99,10 @@ defmodule ActiveMemory.Sandbox.Server do
     {:reply, reply, %{state | lent: Map.put(state.lent, name, {table, owner_pid})}}
   end
 
-  def handle_call({:drop_mnesia, name, reason}, _from, state) do
-    {table, _owner_pid} = Map.fetch!(state.lent, name)
-    report_dropped(name, table, reason)
+  def handle_call({:drop_mnesia, %{pool_table: name} = drop}, _from, state) do
+    report_dropped(drop)
+    # Map.delete, not Map.fetch!: after a restart this server no longer knows the
+    # name, and it still reports the drop rather than crashing.
     {:reply, :ok, %{state | lent: Map.delete(state.lent, name)}}
   end
 
@@ -150,9 +151,14 @@ defmodule ActiveMemory.Sandbox.Server do
     end
   end
 
-  defp failure_reason({:error, reason}), do: reason
+  # Runs in the checking-out process: reports the drop through the server, which
+  # forgets the reserved name, then fails the checkout.
+  defp drop_and_raise(%{table: table, reason: reason, error: error} = drop) do
+    :ok = GenServer.call(__MODULE__, {:drop_mnesia, drop})
 
-  defp failure_reason({:aborted, reason}), do: reason
+    raise "could not check out a Mnesia table for #{inspect(table)}: " <>
+            "#{reason} #{inspect(error)}"
+  end
 
   # Local RAM copies only, whatever the real table uses, with the real table's
   # type and indexes. record_name keeps records tagged with the table module, so
@@ -187,16 +193,20 @@ defmodule ActiveMemory.Sandbox.Server do
 
   # A dropped pool table is logged with its name and counted with a telemetry
   # event, so a test suite that keeps losing pool tables can be seen and alerted on.
-  defp report_dropped(name, table, reason) do
+  # :reason is a fixed set (:create_failed or :clear_failed), safe to tag a metric
+  # with; :error is Mnesia's own term, for the log and for debugging only.
+  defp report_dropped(%{table: table, pool_table: name, reason: reason, error: error}) do
     Logger.warning("ActiveMemory.Sandbox dropped a Mnesia pool table it could not prepare",
       pool_table: inspect(name),
-      reason: inspect(reason)
+      reason: reason,
+      error: inspect(error)
     )
 
     :telemetry.execute(@dropped_event, %{count: 1}, %{
       table: table,
       pool_table: name,
-      reason: reason
+      reason: reason,
+      error: error
     })
   end
 
@@ -209,8 +219,8 @@ defmodule ActiveMemory.Sandbox.Server do
       {:atomic, :ok} ->
         Map.update(free, table, [name], &[name | &1])
 
-      {:aborted, reason} ->
-        report_dropped(name, table, reason)
+      {:aborted, error} ->
+        report_dropped(%{table: table, pool_table: name, reason: :clear_failed, error: error})
         free
     end
   end

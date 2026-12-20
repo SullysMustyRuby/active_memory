@@ -309,6 +309,18 @@ defmodule ActiveMemory.SandboxTest do
     end
   end
 
+  describe "stop/0" do
+    test "turns the sandbox off and stops its server" do
+      :ok = Sandbox.checkout(DogStore)
+      assert is_reference(Sandbox.resolve(Dog))
+
+      :ok = Sandbox.stop()
+
+      assert Dog == Sandbox.resolve(Dog)
+      assert nil == Process.whereis(ActiveMemory.Sandbox.Server)
+    end
+  end
+
   # PeopleStore seeds the real Person table, so a checkout that leaked through
   # to it would see records.
   defp start_people_store do

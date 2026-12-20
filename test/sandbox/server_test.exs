@@ -75,7 +75,7 @@ defmodule ActiveMemory.Sandbox.ServerTest do
         dropped_name = Task.await(task)
 
         assert_receive {:dropped, %{count: 1},
-                        %{table: Person, pool_table: ^dropped_name, reason: _reason}}
+                        %{table: Person, pool_table: ^dropped_name, reason: :clear_failed}}
 
         send(self(), {:dropped_name, dropped_name})
       end)

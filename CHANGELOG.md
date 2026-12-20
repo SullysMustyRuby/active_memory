@@ -19,7 +19,7 @@ bump may carry a behavior change, and those are called out below.
   `Task` use the test's checkout through `$callers`; others need `allow/2`. A
   Mnesia pool table that can't be prepared is dropped from the pool, logged, and
   reported with the `[:active_memory, :sandbox, :pool_table_dropped]` telemetry
-  event. A process with no checkout raises
+  event (`:reason` is `:create_failed` or `:clear_failed`). A process with no checkout raises
   `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
   `on_missing_checkout: :shared`. Projects that never call `start/1` see no
   change.

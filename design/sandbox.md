@@ -159,7 +159,9 @@ table in the checking-out process. The one exception is clearing an owner's
 returned tables on its `:DOWN`, a short transaction per table. A pool table
 that can't be created or cleared is dropped from the pool, logged with its name,
 and counted with the `[:active_memory, :sandbox, :pool_table_dropped]`
-telemetry event.
+telemetry event. Its `:reason` is a fixed set, `:create_failed` or
+`:clear_failed`, so it is safe to tag a metric with; Mnesia's own error term
+travels separately as `:error`.
 
 The server does not crash on an unexpected message (it logs it at `:debug`)
 or on a pool table it cannot clear (it logs a warning and drops that table from
