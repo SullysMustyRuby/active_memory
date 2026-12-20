@@ -4,9 +4,11 @@ defmodule ActiveMemory.Sandbox.ServerTest do
 
   import ExUnit.CaptureLog
 
+  alias ActiveMemory.Adapters.Mnesia
   alias ActiveMemory.Sandbox
   alias ActiveMemory.Sandbox.Server
   alias Test.Support.People.Person
+  alias Test.Support.SandboxHelper
 
   setup do
     :ok = Sandbox.start()
@@ -32,16 +34,92 @@ defmodule ActiveMemory.Sandbox.ServerTest do
       :ok = Sandbox.checkout(Person)
       stale = Sandbox.resolve(Person)
 
-      :ok = Supervisor.terminate_child(ActiveMemory.Supervisor, Server)
-      {:ok, _pid} = Supervisor.restart_child(ActiveMemory.Supervisor, Server)
-      # A call is handled only after handle_continue/2 has run.
-      :ok = Server.monitor(self())
+      restart_server()
 
       refute stale in :mnesia.system_info(:tables)
+    end
+
+    test "leaves a table the sandbox did not create, whatever it is called" do
+      lookalike = Module.concat([Person, ActiveMemorySandbox, "0_1"])
+      create_foreign_table(lookalike)
+
+      restart_server()
+
+      assert lookalike in :mnesia.system_info(:tables)
+    end
+
+    test "a process holding a table from before a restart gets an error, and the name is not lent again" do
+      test_pid = self()
+
+      {:ok, worker} =
+        Task.start(fn ->
+          Process.delete(:"$callers")
+          :ok = Sandbox.checkout(Person)
+          send(test_pid, {:checked_out, Sandbox.resolve(Person)})
+
+          receive do
+            :write ->
+              written = Mnesia.write(%Person{first: "orphan", last: "sandboxed"}, Person)
+              send(test_pid, {:wrote, written})
+          end
+        end)
+
+      on_exit(fn -> Process.exit(worker, :kill) end)
+      assert_receive {:checked_out, old_name}
+
+      restart_server()
+
+      :ok = Sandbox.checkout(Person)
+      refute Sandbox.resolve(Person) == old_name
+
+      send(worker, :write)
+      assert_receive {:wrote, {:error, _no_table}}
+      assert [] == Mnesia.all(Person)
+    end
+  end
+
+  describe "checkout_mnesia/2" do
+    test "fails, leaving the table, when its name is taken by a table it did not create" do
+      %{run: run} = :sys.get_state(Server)
+      taken = Module.concat([Person, ActiveMemorySandbox, "#{run}_1"])
+      create_foreign_table(taken)
+
+      # capture_log keeps the drop warning out of the test output.
+      capture_log(fn ->
+        assert_raise RuntimeError, ~r/create_failed/, fn -> Sandbox.checkout(Person) end
+      end)
+
+      assert taken in :mnesia.system_info(:tables)
+    end
+  end
+
+  describe "hold/1" do
+    test "replies :gone for a table lent to another owner, and records nothing" do
+      :ok = Sandbox.checkout(Person)
+      name = Sandbox.resolve(Person)
+      stranger = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> Process.exit(stranger, :kill) end)
+
+      holding = %{pid: stranger, owner: stranger, table: Person, physical: name}
+
+      assert :gone = Server.hold(holding)
+      assert :error = Server.lookup(stranger, Person)
     end
   end
 
   describe "handle_info/2" do
+    test "removes an exited process's own registry rows" do
+      :ok = Sandbox.checkout(Person)
+      {:ok, worker} = Task.start(fn -> receive(do: (:stop -> :ok)) end)
+      :ok = Sandbox.allow(Person, worker)
+      assert {:ok, _name, _owner} = Server.lookup(worker, Person)
+
+      send(worker, :stop)
+      :ok = SandboxHelper.await_exit_handled(worker)
+
+      assert :error = Server.lookup(worker, Person)
+    end
+
     test "keeps running, with its registry, after an unexpected message" do
       owner_pid = self()
       :ok = register(owner_pid, :a_physical_table)
@@ -104,6 +182,19 @@ defmodule ActiveMemory.Sandbox.ServerTest do
   # A named function, so :telemetry doesn't warn about a local handler.
   def forward_dropped(_event, measurements, metadata, test_pid) do
     send(test_pid, {:dropped, measurements, metadata})
+  end
+
+  # A table with no pool property, as an application's own table would be.
+  defp create_foreign_table(name) do
+    {:atomic, :ok} = :mnesia.create_table(name, attributes: [:key, :value], ram_copies: [node()])
+    on_exit(fn -> :mnesia.delete_table(name) end)
+  end
+
+  defp restart_server do
+    :ok = Supervisor.terminate_child(ActiveMemory.Supervisor, Server)
+    {:ok, _pid} = Supervisor.restart_child(ActiveMemory.Supervisor, Server)
+    # A call is handled only after handle_continue/2 has run.
+    :ok = Server.monitor(self())
   end
 
   defp register(owner_pid, physical) do

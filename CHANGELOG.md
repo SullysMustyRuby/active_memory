@@ -11,7 +11,7 @@ bump may carry a behavior change, and those are called out below.
 - **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
   `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
   `ActiveMemory.Sandbox.checkout(MyApp.Store)` in a test's setup: the test gets
-  a private, empty copy of the table, and every call it makes through the normal
+  its own empty copy of the table, one no other test can see, and every call it makes through the normal
   `Store` and `ActiveRepo` API goes to it, so tests that share an application's
   store can run `async: true`. ETS checkouts are new tables deleted when the
   test exits, and always `:public` so tasks the test starts can write to them;
@@ -21,7 +21,9 @@ bump may carry a behavior change, and those are called out below.
   `Task` use the test's checkout through `$callers`; others need `allow/2`. A
   Mnesia pool table that can't be prepared is dropped from the pool, logged, and
   reported with the `[:active_memory, :sandbox, :pool_table_dropped]` telemetry
-  event (`:reason` is `:create_failed` or `:clear_failed`). A process with no checkout raises
+  event (`:reason` is `:create_failed` or `:clear_failed`). The sandbox deletes
+  only Mnesia tables it created, which it tags with a user property, never an
+  application table, whatever its name. A process with no checkout raises
   `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
   `on_missing_checkout: :shared`. Projects that never call `start/1` see no
   change.

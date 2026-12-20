@@ -608,7 +608,7 @@ A demo application built on the current release — showing catalog data served 
 ### 0.10.0 — safe to keep
 0.8.0 made ActiveMemory easy to start; 0.10.0 is to make it safe to keep — under concurrent tests, growing tables, and concurrent writers.
 
-- **Test isolation.** `ActiveMemory.Sandbox` gives each test process its own table, so test modules that share your application's store can run `async: true` — see [Testing](#testing).
+- **Test isolation — done, in the next release.** `ActiveMemory.Sandbox` gives each test process its own table, so test modules that share your application's store can run `async: true` — see [Testing](#testing).
 - **Secondary indexes the reads use.** Attribute queries are full scans today, and the Mnesia `index:` option builds indexes no read path consults — writes pay for maintenance, reads get nothing. Shadow index tables for ETS, `:mnesia.index_read/3` for Mnesia, so querying by attribute stays fast as tables grow. Also what makes `order_by` and pagination affordable.
 - **`update/1` and atomic counters.** `write/1` is a whole-record upsert, so concurrent field updates are last-write-wins and `updated_at` never refreshes. An `update/1` that requires the record to exist, plus an `update_counter`-style atomic increment (`:ets.update_counter/3`) — which unlocks rate limiting as a use case.
 - **Telemetry.** `[:active_memory, :write | :one | :select | :withdraw]` events with duration, table, and result, so the usual observability tooling can see the library.

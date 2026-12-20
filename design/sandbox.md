@@ -124,7 +124,12 @@ No heir: a checkout should die with its test.
 Mnesia needs atom table names, and creating a table runs a schema transaction,
 which is slow. So Mnesia checkouts come from a pool:
 
-- Names look like `:"Elixir.MyApp.Person.Sandbox.3"`.
+- Names look like `:"Elixir.MyApp.Person.ActiveMemorySandbox.5891_3"`: the
+  table, a number unique to this server run, and a count.
+- Each is created with the Mnesia user property
+  `{:active_memory_sandbox, :pool_table}`. The server deletes a table only if
+  it carries that property, so an application table is never deleted whatever
+  it is called, and a name collision fails the checkout instead.
 - Each is created once with `record_name: MyApp.Person`, so records still start
   with the table module and every existing match pattern works unchanged.
 - On checkout a table is taken from the pool and cleared.
@@ -139,8 +144,11 @@ which is slow. So Mnesia checkouts come from a pool:
 - A table is never reused across server lifetimes: when the server starts, it
   deletes every pool table it finds, left by an earlier server or an earlier VM,
   so a pool table's configuration always comes from the code that made it.
-- The pool grows to the largest number of concurrent tests and no further, so
-  the atom count stays bounded.
+  Nor is a name: the run number changes, so a name a test cached before a
+  restart names a deleted table, never one lent after it.
+- The pool grows to the largest number of concurrent tests and no further
+  within a server run, so the atom count is bounded by that times the number of
+  server starts.
 - Tables are `ram_copies` on the local node only, whatever the shared table
   uses.
 
@@ -177,9 +185,10 @@ The server does not crash on an unexpected message (it logs it at `:debug`)
 or on a pool table it cannot clear (it logs a warning and drops that table from
 the pool). If it does crash and restart, its registry table goes with it, and
 the new server deletes every pool table at start. Running tests then fail
-loudly: an ETS `ArgumentError` from the missing registry for a lookup, a Mnesia
-error for a table that no longer exists. None of them can reach another test's
-table, because the new server never hands out a name that an earlier one lent.
+loudly: an ETS `ArgumentError` from the missing registry for a lookup, or
+`{:error, _}` from Mnesia for a table that no longer exists. None of them can
+reach another test's table, because the new server's names carry a new run
+number, so it never hands out a name that an earlier one lent.
 
 ### Tasks a store spawns
 

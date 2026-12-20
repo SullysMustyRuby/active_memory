@@ -11,6 +11,7 @@ defmodule ActiveMemory.SandboxTest do
   alias Test.Support.People.Person
   alias Test.Support.People.Store, as: PeopleStore
   alias Test.Support.ProcessHelper
+  alias Test.Support.SandboxHelper
 
   defmodule ProtectedTable do
     use ActiveMemory.Table, type: :ets, options: [access: :protected]
@@ -230,6 +231,74 @@ defmodule ActiveMemory.SandboxTest do
       assert [] == PeopleStore.all()
     end
 
+    test "a task three levels down reaches the test's Mnesia checkout" do
+      start_people_store()
+      :ok = Sandbox.checkout(PeopleStore)
+
+      nested = fn fun -> Task.await(Task.async(fun)) end
+
+      reached =
+        nested.(fn ->
+          nested.(fn ->
+            nested.(fn ->
+              {:ok, _person} = PeopleStore.write(%Person{first: "deep", last: "sandboxed"})
+              Sandbox.resolve(Person)
+            end)
+          end)
+        end)
+
+      assert reached == Sandbox.resolve(Person)
+      assert [%Person{first: "deep"}] = PeopleStore.all()
+    end
+
+    test "a Mnesia checkout with two allowed workers returns to the pool after both exit" do
+      start_people_store()
+      [first, second] = Enum.map(1..2, fn _n -> start_idle_worker() end)
+
+      owner =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(PeopleStore)
+          :ok = Sandbox.allow(PeopleStore, first)
+          :ok = Sandbox.allow(PeopleStore, second)
+          {:ok, _person} = PeopleStore.write(%Person{first: "erin", last: "sandboxed"})
+          Sandbox.resolve(Person)
+        end)
+
+      owner_table = Task.await(owner)
+      :ok = SandboxHelper.await_exit_handled(owner.pid)
+      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      assert MapSet.new([first, second]) == holders
+
+      stop_worker(first)
+      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      assert MapSet.new([second]) == holders
+
+      stop_worker(second)
+      assert :free = SandboxHelper.lending(owner_table, Person)
+
+      # The table just returned is the next one lent, and it comes back empty.
+      assert {^owner_table, []} =
+               run_without_callers(fn ->
+                 :ok = Sandbox.checkout(PeopleStore)
+                 {Sandbox.resolve(Person), PeopleStore.all()}
+               end)
+    end
+
+    test "a Mnesia checkout stays with its owner after an allowed worker exits first" do
+      start_people_store()
+      :ok = Sandbox.checkout(PeopleStore)
+      owner_table = Sandbox.resolve(Person)
+      worker = start_idle_worker()
+      :ok = Sandbox.allow(PeopleStore, worker)
+
+      stop_worker(worker)
+
+      assert {:lent, holders} = SandboxHelper.lending(owner_table, Person)
+      assert MapSet.new([self()]) == holders
+      {:ok, _person} = PeopleStore.write(%Person{first: "erin", last: "sandboxed"})
+      assert [%Person{first: "erin"}] = PeopleStore.all()
+    end
+
     test "a checkout that fails part-way leaves what it made owned by the caller" do
       assert_raise ArgumentError, ~r/does not support/, fn -> Sandbox.checkout(PartialRepo) end
 
@@ -444,6 +513,23 @@ defmodule ActiveMemory.SandboxTest do
     |> :erlang.term_to_binary()
     |> :binary.replace(name, other)
     |> :erlang.binary_to_term()
+  end
+
+  # A process without this test in `$callers` that waits for `:stop`.
+  defp start_idle_worker do
+    {:ok, worker} =
+      Task.start(fn ->
+        Process.delete(:"$callers")
+        receive(do: (:stop -> :ok))
+      end)
+
+    on_exit(fn -> Process.exit(worker, :kill) end)
+    worker
+  end
+
+  defp stop_worker(worker) do
+    send(worker, :stop)
+    :ok = SandboxHelper.await_exit_handled(worker)
   end
 
   # Runs `fun` in a process that does not carry this test in `$callers`, so it

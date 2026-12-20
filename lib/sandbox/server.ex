@@ -16,13 +16,19 @@ defmodule ActiveMemory.Sandbox.Server do
   # this process to reserve a table name, then creates and clears the table
   # itself. The callbacks here are map updates, plus one clear_table per table
   # returned when its last holder exits, and deleting stale pool tables at start.
+  #
+  # Every pool table carries the Mnesia user property {:active_memory_sandbox,
+  # :pool_table}, and this module deletes only tables that carry it, so an
+  # application table is never deleted, whatever it is called. Pool names hold a
+  # number unique to each server run, `Person.ActiveMemorySandbox.<run>_<n>`, so
+  # a name a test cached before a restart never names a table lent after it.
 
   use GenServer
 
   require Logger
 
   @dropped_event [:active_memory, :sandbox, :pool_table_dropped]
-  @pool_suffix ~r/\.Sandbox\.\d+$/
+  @pool_property {:active_memory_sandbox, :pool_table}
   @registry ActiveMemory.Sandbox.Registry
   @table_wait_timeout 5_000
 
@@ -92,15 +98,16 @@ defmodule ActiveMemory.Sandbox.Server do
   @impl true
   def init(:ok) do
     :ets.new(@registry, [:named_table, :public, :set, read_concurrency: true])
-    state = %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}}
+    run = System.unique_integer([:positive])
+    state = %{free: %{}, lent: %{}, monitored: MapSet.new(), next: %{}, run: run}
     {:ok, state, {:continue, :delete_stale_pool_tables}}
   end
 
   # Pool tables left by an earlier server, after a crash or `stop/0`, or by an
   # earlier VM on a node that keeps its schema on disc, are deleted before any
-  # checkout. Names start again at 1, so reusing one could hand a test a table
-  # that a test from before the restart still writes to; deleting it makes that
-  # test fail loudly instead.
+  # checkout, so their records are not left in memory. A test from before the
+  # restart that still writes to one gets {:error, {:no_exists, name}}, and its
+  # name is never reused, because this run's names carry a new run number.
   @impl true
   def handle_continue(:delete_stale_pool_tables, state) do
     if :mnesia.system_info(:is_running) == :yes do
@@ -124,7 +131,7 @@ defmodule ActiveMemory.Sandbox.Server do
 
         [] ->
           number = Map.get(state.next, table, 1)
-          name = Module.concat([table, Sandbox, Integer.to_string(number)])
+          name = Module.concat([table, ActiveMemorySandbox, "#{state.run}_#{number}"])
           {{:create, name}, %{state | next: Map.put(state.next, table, number + 1)}}
       end
 
@@ -194,16 +201,25 @@ defmodule ActiveMemory.Sandbox.Server do
     {:noreply, state}
   end
 
-  # Names are only ever created by this server, after it deleted every stale pool
-  # table, so one that already exists is a leftover of a failed creation: replace
-  # it rather than trust its configuration.
+  # A pool table that already exists under this name is a leftover of a failed
+  # creation: replace it rather than trust its configuration. A table under this
+  # name that the sandbox did not create is left alone and fails the checkout.
   defp create_table(name, table) do
     attributes = table.__attributes__(:query_fields)
 
     case :mnesia.create_table(name, pool_options(table, attributes)) do
       {:atomic, :ok} -> wait_for(name)
-      {:aborted, {:already_exists, ^name}} -> recreate_table(name, table)
+      {:aborted, {:already_exists, ^name}} -> replace_existing(name, table)
       {:aborted, reason} -> {:error, reason}
+    end
+  end
+
+  # Only a table carrying the pool property is deleted, so a failed checkout or a
+  # name collision can never delete an application's table.
+  defp delete_pool_table(name) do
+    case pool_table?(name) do
+      true -> :mnesia.delete_table(name)
+      false -> {:aborted, {:not_a_pool_table, name}}
     end
   end
 
@@ -222,28 +238,36 @@ defmodule ActiveMemory.Sandbox.Server do
   defp pool_options(table, attributes) do
     table.__attributes__(:table_options)
     |> Keyword.take([:index, :type])
-    |> Keyword.merge(attributes: attributes, record_name: table, ram_copies: [node()])
+    |> Keyword.merge(
+      attributes: attributes,
+      record_name: table,
+      ram_copies: [node()],
+      user_properties: [@pool_property]
+    )
   end
 
-  defp pool_table?(name), do: Regex.match?(@pool_suffix, Atom.to_string(name))
+  defp pool_table?(name) do
+    name in :mnesia.system_info(:tables) and
+      @pool_property in :mnesia.table_info(name, :user_properties)
+  end
 
   defp prepare(:reuse, _name, _table), do: :ok
 
-  # A table that fails part-way is deleted, so the name it leaves behind is not a
-  # half-made table.
+  # A pool table that fails part-way is deleted, so the name it leaves behind is
+  # not a half-made table.
   defp prepare(:create, name, table) do
     case create_table(name, table) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        _ = :mnesia.delete_table(name)
+        _ = delete_pool_table(name)
         {:error, reason}
     end
   end
 
-  defp recreate_table(name, table) do
-    case :mnesia.delete_table(name) do
+  defp replace_existing(name, table) do
+    case delete_pool_table(name) do
       {:atomic, :ok} -> create_table(name, table)
       {:aborted, reason} -> {:error, reason}
     end
