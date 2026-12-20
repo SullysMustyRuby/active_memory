@@ -33,10 +33,10 @@ bump may carry a behavior change, and those are called out below.
 
 ### Changed
 
-- **Internal modules are no longer in the published docs:** `ActiveMemory.Operations`,
-  `ActiveMemory.Adapters.Ets`, `ActiveMemory.Adapters.Mnesia`,
-  `ActiveMemory.Adapters.Mnesia.Migration`, `ActiveMemory.TableHeir`,
-  `ActiveMemory.Application` and `ActiveMemory.Candidates`. Code that calls them
+- **Internal modules are no longer in the published docs:** ActiveMemory.Operations,
+  ActiveMemory.Adapters.Ets, ActiveMemory.Adapters.Mnesia,
+  ActiveMemory.Adapters.Mnesia.Migration, ActiveMemory.TableHeir,
+  ActiveMemory.Application and ActiveMemory.Candidates. Code that calls them
   still works, but they are not part of the API and may change in any release.
   How `mix active_memory.candidates` counts reads and writes is now documented on
   the task. A store's generated `create_table/0` is hidden too.
