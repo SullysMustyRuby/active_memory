@@ -48,6 +48,15 @@ defmodule ActiveMemory.Sandbox.ServerTest do
       assert lookalike in :mnesia.system_info(:tables)
     end
 
+    test "leaves a pool table another node created" do
+      others = Module.concat([Person, ActiveMemorySandbox, "0_2"])
+      create_foreign_table(others, user_properties: [{:active_memory_sandbox, :other@host}])
+
+      restart_server()
+
+      assert others in :mnesia.system_info(:tables)
+    end
+
     test "a process holding a table from before a restart gets an error, and the name is not lent again" do
       test_pid = self()
 
@@ -184,9 +193,11 @@ defmodule ActiveMemory.Sandbox.ServerTest do
     send(test_pid, {:dropped, measurements, metadata})
   end
 
-  # A table with no pool property, as an application's own table would be.
-  defp create_foreign_table(name) do
-    {:atomic, :ok} = :mnesia.create_table(name, attributes: [:key, :value], ram_copies: [node()])
+  # A table this node's sandbox did not create: by default with no pool
+  # property, as an application's own table would be.
+  defp create_foreign_table(name, options \\ []) do
+    options = Keyword.merge([attributes: [:key, :value], ram_copies: [node()]], options)
+    {:atomic, :ok} = :mnesia.create_table(name, options)
     on_exit(fn -> :mnesia.delete_table(name) end)
   end
 

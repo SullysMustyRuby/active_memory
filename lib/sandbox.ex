@@ -26,7 +26,10 @@ defmodule ActiveMemory.Sandbox do
       keeps, so Mnesia tests run against real Mnesia. It goes back to the pool,
       cleared, only when the test and every process that shares it have
       exited. A process that outlives its test keeps that table, and is never
-      given another test's.
+      given another test's. Pool tables are local `ram_copies`, and a node
+      deletes only pool tables it created itself.
+
+  The sandbox is built and tested for a test suite on one node.
 
   Processes started from the test with `Task`, and LiveView test processes,
   carry the test's pid in `$callers` and share its checkout. Any other process

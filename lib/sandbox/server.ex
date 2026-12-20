@@ -18,8 +18,11 @@ defmodule ActiveMemory.Sandbox.Server do
   # returned when its last holder exits, and deleting stale pool tables at start.
   #
   # Every pool table carries the Mnesia user property {:active_memory_sandbox,
-  # :pool_table}, and this module deletes only tables that carry it, so an
-  # application table is never deleted, whatever it is called. Pool names hold a
+  # node()}, naming the node that created it, and this module deletes only tables
+  # that carry it with its own node. An application table is never deleted,
+  # whatever it is called, and neither is another node's pool table: table
+  # definitions live in the schema every node shares, so a node starting its
+  # sandbox sees, and could delete, a pool table another node is lending. Pool names hold a
   # number unique to each server run, `Person.ActiveMemorySandbox.<run>_<n>`, so
   # a name a test cached before a restart never names a table lent after it.
 
@@ -28,7 +31,6 @@ defmodule ActiveMemory.Sandbox.Server do
   require Logger
 
   @dropped_event [:active_memory, :sandbox, :pool_table_dropped]
-  @pool_property {:active_memory_sandbox, :pool_table}
   @registry ActiveMemory.Sandbox.Registry
   @table_wait_timeout 5_000
 
@@ -103,11 +105,11 @@ defmodule ActiveMemory.Sandbox.Server do
     {:ok, state, {:continue, :delete_stale_pool_tables}}
   end
 
-  # Pool tables left by an earlier server, after a crash or `stop/0`, or by an
-  # earlier VM on a node that keeps its schema on disc, are deleted before any
-  # checkout, so their records are not left in memory. A test from before the
-  # restart that still writes to one gets {:error, {:no_exists, name}}, and its
-  # name is never reused, because this run's names carry a new run number.
+  # This node's pool tables left by an earlier server, after a crash or `stop/0`,
+  # or by an earlier VM on a node that keeps its schema on disc, are deleted
+  # before any checkout, so their records are not left in memory. A test from
+  # before the restart that still writes to one gets {:error, _}, and its name is
+  # never reused, because this run's names carry a new run number.
   @impl true
   def handle_continue(:delete_stale_pool_tables, state) do
     if :mnesia.system_info(:is_running) == :yes do
@@ -242,14 +244,16 @@ defmodule ActiveMemory.Sandbox.Server do
       attributes: attributes,
       record_name: table,
       ram_copies: [node()],
-      user_properties: [@pool_property]
+      user_properties: [pool_property()]
     )
   end
 
   defp pool_table?(name) do
     name in :mnesia.system_info(:tables) and
-      @pool_property in :mnesia.table_info(name, :user_properties)
+      pool_property() in :mnesia.table_info(name, :user_properties)
   end
+
+  defp pool_property, do: {:active_memory_sandbox, node()}
 
   defp prepare(:reuse, _name, _table), do: :ok
 
