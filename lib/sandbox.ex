@@ -23,7 +23,8 @@ defmodule ActiveMemory.Sandbox do
 
   Processes started from the test with `Task`, and LiveView test processes,
   carry the test's pid in `$callers` and use the same checkout. Any other
-  process needs `allow/3`.
+  process needs `allow/3`. An ETS checkout is always `:public`, whatever access
+  the table declares, so those processes can write to it.
 
   ## A process with no checkout
 
@@ -47,8 +48,8 @@ defmodule ActiveMemory.Sandbox do
   alias ActiveMemory.Sandbox.{NoCheckoutError, Server}
 
   @mode_key {__MODULE__, :on_missing_checkout}
+  @ets_access [:public, :protected, :private]
   @modes [:raise, :shared]
-  @registry ActiveMemory.Sandbox.Registry
 
   @doc false
   # Called by a Store or ActiveRepo process as it starts: the process that owns
@@ -72,7 +73,7 @@ defmodule ActiveMemory.Sandbox do
 
     Enum.each(tables!(target), fn table ->
       physical = checkout_of!(owner_pid, table)
-      :ets.insert(@registry, {{allowed_pid, table}, physical, owner_pid})
+      :ok = Server.register(allowed_pid, table, physical, owner_pid)
     end)
 
     Server.monitor(owner_pid)
@@ -92,7 +93,7 @@ defmodule ActiveMemory.Sandbox do
     Enum.each(tables!(target), fn table ->
       physical = new_table(table)
       Process.put({__MODULE__, table}, physical)
-      :ets.insert(@registry, {{owner_pid, table}, physical, owner_pid})
+      :ok = Server.register(owner_pid, table, physical, owner_pid)
     end)
 
     Server.monitor(owner_pid)
@@ -122,7 +123,7 @@ defmodule ActiveMemory.Sandbox do
 
     Enum.each(tables!(target), fn table ->
       Process.put({__MODULE__, table}, :shared)
-      :ets.insert(@registry, {{owner_pid, table}, :shared, owner_pid})
+      :ok = Server.register(owner_pid, table, :shared, owner_pid)
     end)
 
     Server.monitor(owner_pid)
@@ -162,8 +163,8 @@ defmodule ActiveMemory.Sandbox do
   end
 
   defp checkout_of!(owner_pid, table) do
-    case :ets.lookup(@registry, {owner_pid, table}) do
-      [{_key, physical, ^owner_pid}] ->
+    case Server.lookup(owner_pid, table) do
+      {:ok, physical, ^owner_pid} ->
         physical
 
       _none ->
@@ -192,11 +193,11 @@ defmodule ActiveMemory.Sandbox do
   defp find_registered(table, [], :shared), do: table
 
   defp find_registered(table, [pid | pids], mode) do
-    case :ets.lookup(@registry, {pid, table}) do
-      [{_key, found, _owner_pid}] ->
+    case Server.lookup(pid, table) do
+      {:ok, found, _owner_pid} ->
         physical(found, table)
 
-      [] ->
+      :error ->
         case uses_shared?(pid, table) do
           true -> table
           false -> find_registered(table, pids, mode)
@@ -208,8 +209,11 @@ defmodule ActiveMemory.Sandbox do
     case table.__attributes__(:adapter) do
       ActiveMemory.Adapters.Ets ->
         # Unnamed and without an heir: the table id is all the sandbox needs, and
-        # a checkout must die with its test.
-        :ets.new(table, table.__attributes__(:table_options))
+        # a checkout must die with its test. Always :public: the test process owns
+        # the checkout, so under :protected or :private the tasks it starts could
+        # not write to it, where the real table's owner is the Store.
+        options = Enum.reject(table.__attributes__(:table_options), &(&1 in @ets_access))
+        :ets.new(table, [:public | options])
 
       ActiveMemory.Adapters.Mnesia ->
         Server.checkout_mnesia(table, self())
@@ -220,19 +224,19 @@ defmodule ActiveMemory.Sandbox do
 
   defp physical(physical, _table), do: physical
 
+  defp restart_server do
+    case Supervisor.restart_child(ActiveMemory.Supervisor, Server) do
+      {:ok, _pid} -> :ok
+      {:error, :running} -> :ok
+      {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
+    end
+  end
+
   defp start_server do
     case Supervisor.start_child(ActiveMemory.Supervisor, Server) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
       {:error, :already_present} -> restart_server()
-      {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
-    end
-  end
-
-  defp restart_server do
-    case Supervisor.restart_child(ActiveMemory.Supervisor, Server) do
-      {:ok, _pid} -> :ok
-      {:error, :running} -> :ok
       {:error, reason} -> raise "could not start the ActiveMemory sandbox: #{inspect(reason)}"
     end
   end

@@ -111,7 +111,10 @@ costs almost nothing and keeps the sandbox out of application config entirely.
 ### ETS
 
 A checkout is an unnamed table from `:ets.new/2`, owned by the test process,
-with the same options as the shared table. All `:ets` functions accept a table
+with the same options as the shared table except access, which is always
+`:public`. The test process owns the checkout, so under `:protected` or
+`:private` the tasks it starts could not write to it, where on the real table
+the owner is the `Store`. All `:ets` functions accept a table
 id, so no atoms are created. The table is deleted when the test process exits.
 No heir: a checkout should die with its test.
 
@@ -143,7 +146,7 @@ it, and the owning `Store` process doesn't know about checkouts.
 | The on/off flag | `Sandbox.start/1` (`:persistent_term`) | The VM stops | Nothing needed |
 | An ETS checkout | The test process | The test process exits | ETS, automatically |
 | A process's checkout map | That process's dictionary | The process exits | The runtime |
-| Allowances | `ActiveMemory.Sandbox.Server` (a protected ETS table) | The owner exits | The server, on the owner's `:DOWN` |
+| Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2` and `Server.register/4`) | The owner exits | The server, on the owner's `:DOWN` |
 | The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table when its owner's `:DOWN` arrives |
 
 `ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/1` as a
@@ -152,10 +155,12 @@ application. It monitors checkout owners rather than linking to them, because
 it only needs to observe their exit. It sits on the checkout path only for
 allowances and Mnesia tables. ETS checkouts never touch it.
 
-If the server crashes and restarts, it loses its allowance table and its
-monitors. Running tests then lose their allowances and fail with
-`NoCheckoutError`, which is visible. Pool tables that were checked out stay
-checked out until the next `start/1`, which clears the whole pool.
+The server does not crash on an unexpected message (it logs it at `:debug`)
+or on a pool table it cannot clear (it logs a warning and drops that table from
+the pool). If it does crash and restart, its registry table goes with it:
+running tests then fail with an ETS `ArgumentError` from the missing registry,
+not with `NoCheckoutError`, and checkouts made after the restart work again.
+Pool tables that were lent are recreated or reused by name on the next checkout.
 
 ### Tasks a store spawns
 

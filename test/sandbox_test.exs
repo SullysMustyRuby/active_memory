@@ -12,6 +12,18 @@ defmodule ActiveMemory.SandboxTest do
   alias Test.Support.People.Store, as: PeopleStore
   alias Test.Support.ProcessHelper
 
+  defmodule ProtectedTable do
+    use ActiveMemory.Table, type: :ets, options: [access: :protected]
+
+    attributes do
+      field(:name)
+    end
+  end
+
+  defmodule ProtectedStore do
+    use ActiveMemory.Store, table: ActiveMemory.SandboxTest.ProtectedTable
+  end
+
   defmodule EtsRepo do
     use ActiveMemory.ActiveRepo, tables: [Test.Support.Multi.Widget, Test.Support.Multi.Gizmo]
   end
@@ -149,6 +161,15 @@ defmodule ActiveMemory.SandboxTest do
       assert_receive {:DOWN, ^ref, :process, _pid, _reason}
 
       assert :undefined == :ets.info(tid)
+    end
+
+    test "a Task can write to the checkout of a table declared :protected" do
+      :ok = Sandbox.checkout(ProtectedStore)
+
+      write = Task.async(fn -> ProtectedStore.write(%ProtectedTable{name: "gem"}) end)
+      assert {:ok, _record} = Task.await(write)
+
+      assert {:ok, %ProtectedTable{name: "gem"}} = ProtectedStore.one(%{name: "gem"})
     end
 
     test "checks out every table of an ActiveRepo" do
