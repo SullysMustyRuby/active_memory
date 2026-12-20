@@ -49,3 +49,30 @@ defmodule ActiveMemory.MultipleResultsError do
     }
   end
 end
+
+defmodule ActiveMemory.Sandbox.NoCheckoutError do
+  @moduledoc """
+  Raised when the sandbox is started and a process uses a table it has not
+  checked out.
+
+  Call `ActiveMemory.Sandbox.checkout/1` in the test's `setup`, `allow/2` for a
+  process the test starts, or `shared/1` for a test that needs the real table.
+  `ActiveMemory.Sandbox.start(on_missing_checkout: :shared)` makes the real table
+  the fallback instead of raising.
+  """
+
+  defexception [:message, :table]
+
+  @impl true
+  def exception(opts) do
+    table = Keyword.fetch!(opts, :table)
+
+    %__MODULE__{
+      message:
+        "#{inspect(self())} has no sandbox checkout of #{inspect(table)}. " <>
+          "Call ActiveMemory.Sandbox.checkout/1 in the test setup, allow/2 for a process " <>
+          "the test starts, or shared/1 for the real table.",
+      table: table
+    }
+  end
+end

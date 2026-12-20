@@ -4,6 +4,33 @@ All notable changes to ActiveMemory are documented here. Versions follow
 [Semantic Versioning](https://semver.org); while the package is pre-1.0 a minor
 bump may carry a behavior change, and those are called out below.
 
+## Unreleased
+
+### Added
+
+- **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
+  `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
+  `ActiveMemory.Sandbox.checkout(MyApp.Store)` in a test's setup: the test gets
+  its own empty copy of the table, one no other test can see, and every call it
+  makes through the normal `Store` and `ActiveRepo` API goes to it, so tests that share an application's
+  store can run `async: true`. ETS checkouts are new tables deleted when the
+  test exits, and always `:public` so tasks the test starts can write to them;
+  Mnesia checkouts are real Mnesia tables from a pool, returned to it only once
+  the test and every process sharing it have exited, so a process that
+  outlives its test never reaches another test's checkout. Processes started with
+  `Task` use the test's checkout through `$callers`; others need `allow/2`. A
+  Mnesia pool table that can't be created or cleared is dropped from the pool,
+  deleted, logged, and reported with the
+  `[:active_memory, :sandbox, :pool_table_dropped]` telemetry event (`:reason`
+  is `:create_failed` or `:clear_failed`). The sandbox deletes only Mnesia
+  tables it created on the same node, which it tags with a user property naming
+  that node, never an application table, whatever its name, or another node's
+  pool table. It is built and tested for a single test node. A process with no
+  checkout raises
+  `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
+  `on_missing_checkout: :shared`. Projects that never call `start/1` see no
+  change.
+
 ## 0.9.0
 
 ### Changed

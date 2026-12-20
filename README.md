@@ -501,23 +501,38 @@ end
 
 Tests **within** a module always run sequentially, so a `setup` calling `delete_all/0` is enough to isolate them from each other.
 
-### Tests that share your application's store need `async: false`
-Testing a context function that reaches for your application's singleton store — `MyApp.Planets.create_planet/1` writing through `MyApp.Planets.Store` — means every such test module writes to the same global table. Two of them running concurrently will see each other's records, so mark those modules `async: false`:
+### Tests that share your application's store: `ActiveMemory.Sandbox`
+Testing a context function that reaches for your application's singleton store — `MyApp.Planets.create_planet/1` writing through `MyApp.Planets.Store` — means every such test writes to the same global table. The sandbox gives each test process its own empty copy of the table instead, one no other test can see, so those tests can run `async: true` with no change to application code.
+
+Start it once in `test/test_helper.exs`:
+
+```elixir
+ActiveMemory.Sandbox.start()
+ExUnit.start()
+```
+
+Then check out the stores a test uses:
 
 ```elixir
 defmodule MyApp.PlanetsTest do
-  # shares MyApp.Planets.Store with the rest of the app
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   setup do
-    :ok = MyApp.Planets.Store.delete_all()
+    ActiveMemory.Sandbox.checkout(MyApp.Planets.Store)
   end
 
-  # ...
+  test "creates a planet" do
+    {:ok, _planet} = MyApp.Planets.create_planet(%{name: "Caprica"})
+    assert {:ok, %{name: "Caprica"}} = MyApp.Planets.Store.one(%{name: "Caprica"})
+  end
 end
 ```
 
-This is the one case ActiveMemory cannot isolate for you yet. A sandbox that gives each test process its own table is planned for 0.10.0 — see [Planned Enhancements](#planned-enhancements). Until then, code written to take its store as an argument or read it from configuration can be tested with the `async: true` pattern above.
+- `checkout/1` takes a `Store`, an `ActiveRepo` (all its tables) or a `Table`. An ETS checkout is a new table that is deleted when the test process exits. A Mnesia checkout is a real Mnesia table from a pool the sandbox keeps, so Mnesia tests run with Mnesia semantics; it is cleared and returned to the pool once the test and every process sharing it (through `$callers` or `allow/2`) have exited, so a process that outlives its test can never write into another test's checkout.
+- Processes the test starts with `Task`, and LiveView test processes, use the test's checkout automatically. For any other process, call `ActiveMemory.Sandbox.allow(MyApp.Planets.Store, pid)` from the test. An ETS checkout is always `:public`, whatever access the table declares, so those processes can write to it.
+- A process with no checkout raises `ActiveMemory.Sandbox.NoCheckoutError`, so a test that forgot to check out fails instead of reading another test's records. To adopt the sandbox gradually, start it with `ActiveMemory.Sandbox.start(on_missing_checkout: :shared)`: a process with no checkout then uses the real table. Switch back to the default once every test that writes through a store checks out.
+- The sandbox is built and tested for a test suite on one node. Mnesia checkouts are local `ram_copies`, and a node only ever deletes pool tables it created itself, so nodes sharing a Mnesia schema never delete each other's.
+- The `Store` and `ActiveRepo` processes always use the real tables, so seeds, `before_init`, `reload_seeds` (`/0` on a `Store`, `/1` on an `ActiveRepo`), `state/0` and the TTL sweep act on the real tables. A test that needs the real table calls `ActiveMemory.Sandbox.shared(MyApp.Planets.Store)` and runs `async: false`. Reads in a checkout still never return an expired record.
 
 ### Mnesia tables in tests
 Mnesia tables are owned by the Mnesia subsystem rather than the `Store`, so clean them up with `:mnesia.delete_table/1` instead of `:ets.delete/1`. Running `mix test --no-start` (as this project does) keeps the application from starting its own stores while the suite manages them.
@@ -594,7 +609,7 @@ A demo application built on the current release — showing catalog data served 
 ### 0.10.0 — safe to keep
 0.8.0 made ActiveMemory easy to start; 0.10.0 is to make it safe to keep — under concurrent tests, growing tables, and concurrent writers.
 
-- **Test isolation.** A sandbox (`ActiveMemory.Test`) giving each test process its own table, so test modules that share your application's store can run `async: true`. Test modules that own their table already run concurrently today — see [Testing](#testing) — but a context test writing through the app's singleton store cannot be isolated yet, because a table's module name is its physical table name.
+- **Test isolation — done, in the next release.** `ActiveMemory.Sandbox` gives each test process its own table, so test modules that share your application's store can run `async: true` — see [Testing](#testing).
 - **Secondary indexes the reads use.** Attribute queries are full scans today, and the Mnesia `index:` option builds indexes no read path consults — writes pay for maintenance, reads get nothing. Shadow index tables for ETS, `:mnesia.index_read/3` for Mnesia, so querying by attribute stays fast as tables grow. Also what makes `order_by` and pagination affordable.
 - **`update/1` and atomic counters.** `write/1` is a whole-record upsert, so concurrent field updates are last-write-wins and `updated_at` never refreshes. An `update/1` that requires the record to exist, plus an `update_counter`-style atomic increment (`:ets.update_counter/3`) — which unlocks rate limiting as a use case.
 - **Telemetry.** `[:active_memory, :write | :one | :select | :withdraw]` events with duration, table, and result, so the usual observability tooling can see the library.
