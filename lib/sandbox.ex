@@ -23,7 +23,7 @@ defmodule ActiveMemory.Sandbox do
 
   Processes started from the test with `Task`, and LiveView test processes,
   carry the test's pid in `$callers` and use the same checkout. Any other
-  process needs `allow/3`. An ETS checkout is always `:public`, whatever access
+  process needs `allow/2`. An ETS checkout is always `:public`, whatever access
   the table declares, so those processes can write to it.
 
   ## A process with no checkout
@@ -41,6 +41,13 @@ defmodule ActiveMemory.Sandbox do
   The `Store` and `ActiveRepo` processes always use the real tables, so seeds,
   `before_init`, `reload_seeds/0`, `state/0` and the TTL sweep act on them, not on
   a checkout. Reads in a checkout still never return an expired record.
+
+  ## Telemetry
+
+  `[:active_memory, :sandbox, :pool_table_dropped]` is emitted, with measurement
+  `%{count: 1}` and metadata `:table`, `:pool_table` and `:reason`, when a Mnesia
+  pool table could not be created or cleared and was taken out of the pool. The
+  checkout that hit it raises; later checkouts use a new pool table.
 
   Projects that never call `start/1` see no change.
   """
@@ -60,20 +67,24 @@ defmodule ActiveMemory.Sandbox do
   end
 
   @doc """
-  Let `allowed_pid` use the checkout `owner_pid` holds for `target`.
+  Let `allowed_pid` use the calling process's checkout of `target`.
 
-  For processes that don't carry the owner's pid in `$callers`. `target` is a
-  `Store`, an `ActiveRepo` or a `Table`. The allowance ends when the owner exits.
+  For processes that don't carry the caller's pid in `$callers`. `target` is a
+  `Store`, an `ActiveRepo` or a `Table`, and the caller must have checked it out.
+  The allowance ends when the caller exits.
 
-      ActiveMemory.Sandbox.allow(MyApp.Tokens.Store, self(), worker_pid)
+      ActiveMemory.Sandbox.allow(MyApp.Tokens.Store, worker_pid)
   """
-  @spec allow(module(), pid(), pid()) :: :ok
-  def allow(target, owner_pid, allowed_pid) do
+  @spec allow(module(), pid()) :: :ok
+  def allow(target, allowed_pid) do
     ensure_started!()
+    owner_pid = self()
 
     Enum.each(tables!(target), fn table ->
       physical = checkout_of!(owner_pid, table)
-      :ok = Server.register(allowed_pid, table, physical, owner_pid)
+
+      :ok =
+        Server.register(%{pid: allowed_pid, owner: owner_pid, table: table, physical: physical})
     end)
 
     Server.monitor(owner_pid)
@@ -93,7 +104,7 @@ defmodule ActiveMemory.Sandbox do
     Enum.each(tables!(target), fn table ->
       physical = new_table(table)
       Process.put({__MODULE__, table}, physical)
-      :ok = Server.register(owner_pid, table, physical, owner_pid)
+      :ok = Server.register(%{pid: owner_pid, owner: owner_pid, table: table, physical: physical})
     end)
 
     Server.monitor(owner_pid)
@@ -123,7 +134,7 @@ defmodule ActiveMemory.Sandbox do
 
     Enum.each(tables!(target), fn table ->
       Process.put({__MODULE__, table}, :shared)
-      :ok = Server.register(owner_pid, table, :shared, owner_pid)
+      :ok = Server.register(%{pid: owner_pid, owner: owner_pid, table: table, physical: :shared})
     end)
 
     Server.monitor(owner_pid)
@@ -169,7 +180,8 @@ defmodule ActiveMemory.Sandbox do
 
       _none ->
         raise ArgumentError,
-              "#{inspect(owner_pid)} has no checkout of #{inspect(table)} to allow"
+              "#{inspect(owner_pid)} has no checkout of #{inspect(table)} to allow; " <>
+                "call ActiveMemory.Sandbox.allow/2 from the process that checked it out"
     end
   end
 
@@ -256,6 +268,10 @@ defmodule ActiveMemory.Sandbox do
   # can start before the sandbox and its registry exist. Tasks it spawns (seeding
   # runs in tasks) carry it in $callers, so look in its dictionary too. Reached
   # only when the registry has nothing for `pid`, so only in sandboxed tests.
+  # Process.info/2 raises for a pid on another node, and a store on another node
+  # does not own this node's tables, so such a caller is skipped.
+  defp uses_shared?(pid, _table) when node(pid) != node(), do: false
+
   defp uses_shared?(pid, table) do
     case Process.info(pid, :dictionary) do
       {:dictionary, dictionary} -> {{__MODULE__, table}, :shared} in dictionary

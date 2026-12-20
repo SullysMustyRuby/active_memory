@@ -64,7 +64,7 @@ defmodule ActiveMemory.SandboxTest do
     end
   end
 
-  describe "allow/3" do
+  describe "allow/2" do
     test "lets a process without the owner in $callers use the owner's checkout" do
       :ok = Sandbox.checkout(DogStore)
       {:ok, _dog} = DogStore.write(%Dog{name: "gem"})
@@ -79,7 +79,7 @@ defmodule ActiveMemory.SandboxTest do
         end)
 
       assert_receive {:ready, task_pid}
-      :ok = Sandbox.allow(DogStore, test_pid, task_pid)
+      :ok = Sandbox.allow(DogStore, task_pid)
       send(task_pid, :go)
 
       assert [%Dog{name: "gem"}] = Task.await(task)
@@ -98,9 +98,9 @@ defmodule ActiveMemory.SandboxTest do
                end)
     end
 
-    test "raises when the owner has no checkout" do
+    test "raises when the caller has no checkout" do
       assert_raise ArgumentError, ~r/no checkout/, fn ->
-        Sandbox.allow(DogStore, self(), self())
+        Sandbox.allow(DogStore, self())
       end
     end
   end
@@ -260,6 +260,21 @@ defmodule ActiveMemory.SandboxTest do
       assert is_reference(Sandbox.resolve(Dog))
     end
 
+    test "skips a caller on another node instead of crashing" do
+      result =
+        run_without_callers(fn ->
+          Process.put(:"$callers", [remote_pid()])
+
+          try do
+            Sandbox.resolve(Dog)
+          rescue
+            error -> error
+          end
+        end)
+
+      assert %NoCheckoutError{} = result
+    end
+
     test "raises NoCheckoutError with no checkout by default" do
       assert_raise NoCheckoutError, ~r/Test.Support.Dogs.Dog/, fn -> Sandbox.resolve(Dog) end
     end
@@ -308,6 +323,18 @@ defmodule ActiveMemory.SandboxTest do
     # Read straight from Mnesia: the sandbox is started and this process has no
     # checkout, so PeopleStore.count/0 would raise.
     assert :mnesia.table_info(Person, :size) > 0
+  end
+
+  # A pid that names another node, built from this process's own pid by swapping
+  # the node name for one of the same length, so no second node is needed.
+  defp remote_pid do
+    name = Atom.to_string(node())
+    other = String.duplicate("x", byte_size(name))
+
+    self()
+    |> :erlang.term_to_binary()
+    |> :binary.replace(name, other)
+    |> :erlang.binary_to_term()
   end
 
   # Runs `fun` in a process that does not carry this test in `$callers`, so it

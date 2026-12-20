@@ -6,6 +6,7 @@ defmodule ActiveMemory.Sandbox.ServerTest do
 
   alias ActiveMemory.Sandbox
   alias ActiveMemory.Sandbox.Server
+  alias Test.Support.People.Person
 
   setup do
     :ok = Sandbox.start()
@@ -13,10 +14,10 @@ defmodule ActiveMemory.Sandbox.ServerTest do
     :ok
   end
 
-  describe "register/4 and lookup/2" do
-    test "lookup/2 returns what register/4 recorded" do
+  describe "register/1 and lookup/2" do
+    test "lookup/2 returns what register/1 recorded" do
       owner_pid = self()
-      :ok = Server.register(owner_pid, SomeTable, :a_physical_table, owner_pid)
+      :ok = register(owner_pid, :a_physical_table)
 
       assert {:ok, :a_physical_table, ^owner_pid} = Server.lookup(owner_pid, SomeTable)
     end
@@ -29,7 +30,7 @@ defmodule ActiveMemory.Sandbox.ServerTest do
   describe "handle_info/2" do
     test "keeps running, with its registry, after an unexpected message" do
       owner_pid = self()
-      :ok = Server.register(owner_pid, SomeTable, :a_physical_table, owner_pid)
+      :ok = register(owner_pid, :a_physical_table)
       server_pid = Process.whereis(Server)
 
       log =
@@ -44,5 +45,53 @@ defmodule ActiveMemory.Sandbox.ServerTest do
       assert server_pid == Process.whereis(Server)
       assert {:ok, :a_physical_table, ^owner_pid} = Server.lookup(owner_pid, SomeTable)
     end
+
+    test "drops a pool table it cannot clear, with a telemetry event" do
+      test_pid = self()
+      handler = {__MODULE__, :pool_table_dropped}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:active_memory, :sandbox, :pool_table_dropped],
+          &__MODULE__.forward_dropped/4,
+          test_pid
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      # The owner deletes its pool table, so returning it on exit fails to clear.
+      task =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(Person)
+          name = Sandbox.resolve(Person)
+          {:atomic, :ok} = :mnesia.delete_table(name)
+          name
+        end)
+
+      {dropped_name, log} =
+        with_log(fn ->
+          name = Task.await(task)
+
+          assert_receive {:dropped, %{count: 1},
+                          %{table: Person, pool_table: ^name, reason: _reason}}
+
+          name
+        end)
+
+      assert log =~ "dropped a Mnesia pool table"
+
+      :ok = Sandbox.checkout(Person)
+      refute Sandbox.resolve(Person) == dropped_name
+    end
+  end
+
+  # A named function, so :telemetry doesn't warn about a local handler.
+  def forward_dropped(_event, measurements, metadata, test_pid) do
+    send(test_pid, {:dropped, measurements, metadata})
+  end
+
+  defp register(owner_pid, physical) do
+    Server.register(%{pid: owner_pid, owner: owner_pid, table: SomeTable, physical: physical})
   end
 end

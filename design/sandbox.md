@@ -39,12 +39,13 @@ end
   the calling process. Returns `:ok`.
 - `shared(target)`: marks the target's tables as shared for the calling
   process, so it uses the real table instead of a checkout.
-- `allow(target, owner_pid, allowed_pid)`: lets another process use the
-  owner's checkout, for processes that don't inherit the test's `$callers`.
+- `allow(target, allowed_pid)`: lets another process use the calling
+  process's checkout, for processes that don't inherit the test's `$callers`.
+  The caller must be the owner, so there is never a second pid to transpose.
 - No `checkin` call: a checkout ends when the owning process exits.
 
 Processes started from the test with `Task`, and LiveView test processes,
-carry the test pid in `$callers` and find the checkout without `allow/3`.
+carry the test pid in `$callers` and find the checkout without `allow/2`.
 
 By default, once the sandbox is started, a process with no checkout for a
 table raises `ActiveMemory.Sandbox.NoCheckoutError`, naming the table and
@@ -146,14 +147,19 @@ it, and the owning `Store` process doesn't know about checkouts.
 | The on/off flag | `Sandbox.start/1` (`:persistent_term`) | The VM stops | Nothing needed |
 | An ETS checkout | The test process | The test process exits | ETS, automatically |
 | A process's checkout map | That process's dictionary | The process exits | The runtime |
-| Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2` and `Server.register/4`) | The owner exits | The server, on the owner's `:DOWN` |
+| Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2` and `Server.register/1`) | The owner exits | The server, on the owner's `:DOWN` |
 | The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table when its owner's `:DOWN` arrives |
 
 `ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/1` as a
 child of `ActiveMemory.Supervisor`, so it is supervised and torn down with the
 application. It monitors checkout owners rather than linking to them, because
-it only needs to observe their exit. It sits on the checkout path only for
-allowances and Mnesia tables. ETS checkouts never touch it.
+it only needs to observe their exit. Its callbacks are map updates: a Mnesia
+checkout asks it only to reserve a pool table name, then creates and clears the
+table in the checking-out process. The one exception is clearing an owner's
+returned tables on its `:DOWN`, a short transaction per table. A pool table
+that can't be created or cleared is dropped from the pool, logged with its name,
+and counted with the `[:active_memory, :sandbox, :pool_table_dropped]`
+telemetry event.
 
 The server does not crash on an unexpected message (it logs it at `:debug`)
 or on a pool table it cannot clear (it logs a warning and drops that table from
@@ -192,8 +198,11 @@ table. So the sandbox can ship before the API audit or with it.
 
 Answered against SystemArchitectureStandards and ElixirStandards `decisions.md`.
 
-**Before you add a dependency.** No new Hex package. The new modules are inside
-ActiveMemory and only test code calls them.
+**Before you add a dependency.** `:telemetry` becomes a direct dependency, for
+the dropped-pool-table event. It was already in every project's lock through
+Ecto, which requires it, so nothing new is downloaded; the range matches
+Ecto's (`~> 0.4 or ~> 1.0`). The new modules are inside ActiveMemory and only
+test code calls them.
 
 **Before you start a process.** `ActiveMemory.Sandbox.Server` holds the
 allowances and the Mnesia pool, which several test processes share and which
@@ -244,7 +253,7 @@ with the sandbox off: one `:persistent_term` read.
 - Two async test modules write the same key to the same store and each sees
   only its own record.
 - A `Task` started in a test sees the checkout through `$callers`.
-- A process given `allow/3` sees the checkout; one not given it sees the shared
+- A process given `allow/2` sees the checkout; one not given it sees the shared
   table.
 - The checkout is empty to start, and gone after the owning process exits
   (ETS), or back in the pool and cleared (Mnesia).

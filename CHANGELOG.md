@@ -14,9 +14,12 @@ bump may carry a behavior change, and those are called out below.
   a private, empty copy of the table, and every call it makes through the normal
   `Store` and `ActiveRepo` API goes to it, so tests that share an application's
   store can run `async: true`. ETS checkouts are new tables deleted when the
-  test exits; Mnesia checkouts are real Mnesia tables from a pool. Processes
-  started with `Task` use the test's checkout through `$callers`; others need
-  `allow/3`. A process with no checkout raises
+  test exits, and always `:public` so tasks the test starts can write to them;
+  Mnesia checkouts are real Mnesia tables from a pool. Processes started with
+  `Task` use the test's checkout through `$callers`; others need `allow/2`. A
+  Mnesia pool table that can't be prepared is dropped from the pool, logged, and
+  reported with the `[:active_memory, :sandbox, :pool_table_dropped]` telemetry
+  event. A process with no checkout raises
   `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
   `on_missing_checkout: :shared`. Projects that never call `start/1` see no
   change.

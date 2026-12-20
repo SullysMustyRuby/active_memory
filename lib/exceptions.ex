@@ -55,7 +55,7 @@ defmodule ActiveMemory.Sandbox.NoCheckoutError do
   Raised when the sandbox is started and a process uses a table it has not
   checked out.
 
-  Call `ActiveMemory.Sandbox.checkout/1` in the test's `setup`, `allow/3` for a
+  Call `ActiveMemory.Sandbox.checkout/1` in the test's `setup`, `allow/2` for a
   process the test starts, or `shared/1` for a test that needs the real table.
   `ActiveMemory.Sandbox.start(on_missing_checkout: :shared)` makes the real table
   the fallback instead of raising.
@@ -70,7 +70,7 @@ defmodule ActiveMemory.Sandbox.NoCheckoutError do
     %__MODULE__{
       message:
         "#{inspect(self())} has no sandbox checkout of #{inspect(table)}. " <>
-          "Call ActiveMemory.Sandbox.checkout/1 in the test setup, allow/3 for a process " <>
+          "Call ActiveMemory.Sandbox.checkout/1 in the test setup, allow/2 for a process " <>
           "the test starts, or shared/1 for the real table.",
       table: table
     }
