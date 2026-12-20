@@ -43,7 +43,7 @@ documented reason atom, and for a library's error to stay at its boundary
 | Reason | From | Note |
 |---|---|---|
 | `:not_found` | everything that reads one record | Keep |
-| `:unknown_table` | `ActiveRepo`, a table not in the repo | Keep, or raise (decision B) |
+| `:unknown_table` | `ActiveRepo`, a table not in the repo | Raises instead (decision B) |
 | `:bad_schema` | `write`, `delete`, `reload` with a struct of another table | Unclear name |
 | `:query_schema_mismatch` | an attributes query naming a field the table lacks | Same kind of mistake as the next |
 | `:bad_select_query` | `select` with a query that is neither a map nor `match/1` | |
@@ -52,7 +52,7 @@ documented reason atom, and for a library's error to stay at its boundary
 
 Proposal (decision A):
 
-- `:not_found` and `:unknown_table` stay.
+- `:not_found` stays.
 - `:wrong_table` replaces `:bad_schema`: the struct belongs to another table.
 - `:invalid_query` replaces `:query_schema_mismatch` and `:bad_select_query`.
 - A backend failure becomes `{:storage_error, term}` on both adapters: one shape to match on, with
@@ -100,10 +100,25 @@ These are wrong today, whatever is decided above.
   and keeps working for at least one minor release before 1.0, and until the next major after 1.0.
 - Hidden modules may change in any release; the changelog says when a module is hidden.
 
-## Decisions
+## Decisions (20 Dec 2026)
 
-- **A.** The error reasons in section 2: accept, change, or keep today's atoms and only document them.
-- **B.** `ActiveRepo` with a table it does not hold: keep `{:error, :unknown_table}`, or raise
-  `ArgumentError`, since it is a programming mistake rather than an outcome to branch on.
-- **C.** `all/1` and `count/1` when the backend fails: raise, or return `{:error, reason}` and
-  change their specs (a breaking change for every caller that expects a list).
+- **A. Error reasons: renamed.** The documented set is `:not_found`, `:wrong_table` (was
+  `:bad_schema`), `:invalid_query` (was `:query_schema_mismatch` and `:bad_select_query`) and
+  `{:storage_error, term}` for any ETS or Mnesia failure. Every `@spec` lists its reasons.
+- **B. An `ActiveRepo` asked about a table it does not hold raises `ArgumentError`.** So
+  `:unknown_table` leaves the set, and `ActiveRepo.all/2` and `count/2` specs return a plain list and
+  integer.
+- **C. `all/1` and `count/1` raise when the backend fails**, and keep returning a list and an integer.
+- **D. All seven internal modules are hidden** from the docs: both adapters, `Mnesia.Migration`,
+  `Operations`, `TableHeir`, `Application` and `Candidates`. `Migration`'s copy-type and index text
+  moves to the `ActiveMemory.Table` docs.
+
+## Delivery
+
+Two pull requests, so the breaking one is small enough to review on its own:
+
+1. **Non-breaking:** hide the seven modules and the generated `create_table/0`; `@doc` and `@spec`
+   for `state/0` and `reload_seeds/0`; the bang functions raise `ArgumentError` on reasons other than
+   `:not_found`; the three silent `handle_info/2` catch-alls log at `:debug`.
+2. **Breaking, for 0.10.0:** decisions A to C, with the "Upgrading from 0.9" section in the README
+   and changelog.
