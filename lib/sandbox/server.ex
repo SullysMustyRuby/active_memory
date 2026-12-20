@@ -274,9 +274,11 @@ defmodule ActiveMemory.Sandbox.Server do
     end
   end
 
-  # Runs in the checking-out process: reports the drop through the server, which
-  # forgets the reserved name, then fails the checkout.
-  defp drop_and_raise(%{table: table, reason: reason, error: error} = drop) do
+  # Runs in the checking-out process: deletes the table if it was made, reports
+  # the drop through the server, which forgets the reserved name, then fails the
+  # checkout.
+  defp drop_and_raise(%{table: table, pool_table: name, reason: reason, error: error} = drop) do
+    :ok = discard_pool_table(name)
     :ok = GenServer.call(__MODULE__, {:drop_mnesia, drop})
 
     raise "could not check out a Mnesia table for #{inspect(table)}: " <>
@@ -336,7 +338,7 @@ defmodule ActiveMemory.Sandbox.Server do
   # :reason is a fixed set (:create_failed or :clear_failed), safe to tag a metric
   # with; :error is Mnesia's own term, for the log and for debugging only.
   defp report_dropped(%{table: table, pool_table: name, reason: reason, error: error}) do
-    Logger.warning("ActiveMemory.Sandbox dropped a Mnesia pool table it could not prepare",
+    Logger.warning("ActiveMemory.Sandbox dropped a Mnesia pool table it could not create or clear",
       pool_table: inspect(name),
       reason: reason,
       error: inspect(error)
@@ -351,9 +353,9 @@ defmodule ActiveMemory.Sandbox.Server do
   end
 
   # Cleared now so the records don't sit in memory until the next checkout, which
-  # clears it again. A table that can't be cleared is dropped from the pool rather
-  # than crashing this process, which would take every running test's checkouts
-  # with it.
+  # clears it again. A table that can't be cleared is dropped from the pool and
+  # deleted rather than crashing this process, which would take every running
+  # test's checkouts with it.
   defp return_to_pool(%{name: name, table: table}, free) do
     case :mnesia.clear_table(name) do
       {:atomic, :ok} ->
@@ -361,6 +363,7 @@ defmodule ActiveMemory.Sandbox.Server do
 
       {:aborted, error} ->
         report_dropped(%{table: table, pool_table: name, reason: :clear_failed, error: error})
+        :ok = discard_pool_table(name)
         free
     end
   end

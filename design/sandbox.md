@@ -183,9 +183,9 @@ application. It monitors checkout owners rather than linking to them, because
 it only needs to observe their exit. Its callbacks are map updates: a Mnesia
 checkout asks it only to reserve a pool table name, then creates and clears the
 table in the checking-out process. The one exception is clearing an owner's
-returned tables on its `:DOWN`, a short transaction per table. A pool table
-that can't be created or cleared is dropped from the pool, logged with its name,
-and counted with the `[:active_memory, :sandbox, :pool_table_dropped]`
+returned tables on its `:DOWN`, a short transaction per table, and deleting
+one that can't be cleared. A pool table that can't be created or cleared is
+dropped from the pool and deleted, logged with its name, and counted with the `[:active_memory, :sandbox, :pool_table_dropped]`
 telemetry event. Its `:reason` is a fixed set, `:create_failed` or
 `:clear_failed`, so it is safe to tag a metric with; Mnesia's own error term
 travels separately as `:error`.

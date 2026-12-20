@@ -19,12 +19,14 @@ bump may carry a behavior change, and those are called out below.
   the test and every process sharing it have exited, so a process that
   outlives its test never reaches another test's checkout. Processes started with
   `Task` use the test's checkout through `$callers`; others need `allow/2`. A
-  Mnesia pool table that can't be prepared is dropped from the pool, logged, and
-  reported with the `[:active_memory, :sandbox, :pool_table_dropped]` telemetry
-  event (`:reason` is `:create_failed` or `:clear_failed`). The sandbox deletes
-  only Mnesia tables it created on the same node, which it tags with a user
-  property naming that node, never an application table, whatever its name, or
-  another node's pool table. It is built and tested for a single test node. A process with no checkout raises
+  Mnesia pool table that can't be created or cleared is dropped from the pool,
+  deleted, logged, and reported with the
+  `[:active_memory, :sandbox, :pool_table_dropped]` telemetry event (`:reason`
+  is `:create_failed` or `:clear_failed`). The sandbox deletes only Mnesia
+  tables it created on the same node, which it tags with a user property naming
+  that node, never an application table, whatever its name, or another node's
+  pool table. It is built and tested for a single test node. A process with no
+  checkout raises
   `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
   `on_missing_checkout: :shared`. Projects that never call `start/1` see no
   change.

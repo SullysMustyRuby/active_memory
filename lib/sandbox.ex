@@ -55,7 +55,7 @@ defmodule ActiveMemory.Sandbox do
 
   `[:active_memory, :sandbox, :pool_table_dropped]` is emitted, with measurement
   `%{count: 1}`, when a Mnesia pool table could not be created or cleared and was
-  taken out of the pool. Metadata: `:table` (the table module), `:pool_table`
+  taken out of the pool and deleted. Metadata: `:table` (the table module), `:pool_table`
   (the pool table's name), `:reason` (`:create_failed` or `:clear_failed`, a
   fixed set that is safe to tag a metric with) and `:error` (Mnesia's own error
   term). A failure while checking out raises in that checkout; a failure to
