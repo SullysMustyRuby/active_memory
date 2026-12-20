@@ -6,6 +6,7 @@ defmodule ActiveMemory.Adapters.Mnesia do
   alias ActiveMemory.Adapters.Adapter
   alias ActiveMemory.Adapters.Mnesia.{Helpers, Migration}
   alias ActiveMemory.Query.{MatchGuards, MatchSpec}
+  alias ActiveMemory.Sandbox
 
   @behaviour Adapter
 
@@ -20,7 +21,9 @@ defmodule ActiveMemory.Adapters.Mnesia do
   """
   @spec all(atom()) :: list(map())
   def all(table) do
-    case match_object(:mnesia.table_info(table, :wild_pattern)) do
+    name = Sandbox.resolve(table)
+
+    case match_object(name, :mnesia.table_info(name, :wild_pattern)) do
       {:atomic, []} -> []
       {:atomic, records} -> Enum.into(records, [], &to_struct(&1, table))
       {:aborted, message} -> {:error, message}
@@ -35,7 +38,7 @@ defmodule ActiveMemory.Adapters.Mnesia do
   ```
   """
   @spec count(atom()) :: non_neg_integer()
-  def count(table), do: :mnesia.table_info(table, :size)
+  def count(table), do: table |> Sandbox.resolve() |> :mnesia.table_info(:size)
 
   @doc """
   Create a table in Mnesia using an ActiveMemory.Table.
@@ -109,7 +112,7 @@ defmodule ActiveMemory.Adapters.Mnesia do
   """
   @spec delete_all(atom()) :: :ok | {:error, any()}
   def delete_all(table) do
-    case :mnesia.clear_table(table) do
+    case table |> Sandbox.resolve() |> :mnesia.clear_table() do
       {:atomic, :ok} -> :ok
       {:aborted, message} -> {:error, message}
     end
@@ -234,31 +237,37 @@ defmodule ActiveMemory.Adapters.Mnesia do
   end
 
   defp delete_object(struct, table) do
+    name = Sandbox.resolve(table)
+
     :mnesia.transaction(fn ->
-      :mnesia.delete_object(table, to_tuple(struct), :write)
+      :mnesia.delete_object(name, to_tuple(struct), :write)
     end)
   end
 
   defp map_match_spec(pattern, guards, table),
     do: [{Tuple.insert_at(pattern, 0, table), guards, [:"$_"]}]
 
-  defp match_object(query) do
+  # The table is named explicitly: match_object/1 would take it from the record
+  # name, which a sandbox checkout shares with the real table.
+  defp match_object(name, query) do
     :mnesia.transaction(fn ->
-      :mnesia.match_object(query)
+      :mnesia.match_object(name, query, :read)
     end)
   end
 
   # A query that needs no guard keeps the match_object path it has always used; one
   # with guards needs select. Both turn a bound key or indexed field into a lookup.
   defp read_map_query({pattern, []}, table),
-    do: match_object(Tuple.insert_at(pattern, 0, table))
+    do: match_object(Sandbox.resolve(table), Tuple.insert_at(pattern, 0, table))
 
   defp read_map_query({pattern, guards}, table),
     do: select_object(map_match_spec(pattern, guards, table), table)
 
   defp select_object(match_spec, table) do
+    name = Sandbox.resolve(table)
+
     :mnesia.transaction(fn ->
-      :mnesia.select(table, match_spec, :read)
+      :mnesia.select(name, match_spec, :read)
     end)
   end
 
@@ -275,32 +284,39 @@ defmodule ActiveMemory.Adapters.Mnesia do
 
   defp withdraw_map_query({pattern, guards}, table) do
     match_spec = map_match_spec(pattern, guards, table)
+    name = Sandbox.resolve(table)
 
     :mnesia.transaction(fn ->
-      delete_matched(:mnesia.select(table, match_spec, :write), table)
+      delete_matched(:mnesia.select(name, match_spec, :write), name)
     end)
   end
 
   defp withdraw_match_object(match_query, table) do
+    name = Sandbox.resolve(table)
+
     :mnesia.transaction(fn ->
-      delete_matched(:mnesia.match_object(table, match_query, :write), table)
+      delete_matched(:mnesia.match_object(name, match_query, :write), name)
     end)
   end
 
   defp withdraw_select_object(match_spec, table) do
+    name = Sandbox.resolve(table)
+
     :mnesia.transaction(fn ->
-      delete_matched(:mnesia.select(table, match_spec, :read), table)
+      delete_matched(:mnesia.select(name, match_spec, :read), name)
     end)
   end
 
   defp write_object(object, table) do
+    name = Sandbox.resolve(table)
+
     :mnesia.transaction(fn ->
-      :mnesia.write(table, object, :write)
+      :mnesia.write(name, object, :write)
     end)
   end
 
-  defp delete_matched([record], table) do
-    :ok = :mnesia.delete_object(table, record, :write)
+  defp delete_matched([record], name) do
+    :ok = :mnesia.delete_object(name, record, :write)
     {:ok, record}
   end
 

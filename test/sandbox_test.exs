@@ -8,6 +8,8 @@ defmodule ActiveMemory.SandboxTest do
   alias Test.Support.Dogs.Dog
   alias Test.Support.Dogs.Store, as: DogStore
   alias Test.Support.Multi.{Gizmo, Widget}
+  alias Test.Support.People.Person
+  alias Test.Support.People.Store, as: PeopleStore
   alias Test.Support.ProcessHelper
 
   defmodule EtsRepo do
@@ -158,6 +160,65 @@ defmodule ActiveMemory.SandboxTest do
       end
     end
 
+    test "gives the caller an empty Mnesia table, apart from the real one" do
+      start_people_store()
+      :ok = Sandbox.checkout(PeopleStore)
+
+      name = Sandbox.resolve(Person)
+      assert is_atom(name) and name != Person
+      assert [] == PeopleStore.all()
+      assert 0 == PeopleStore.count()
+    end
+
+    test "Mnesia writes, indexed queries and withdraw go to the checkout" do
+      start_people_store()
+      :ok = Sandbox.checkout(PeopleStore)
+
+      {:ok, _person} = PeopleStore.write(%Person{first: "erin", last: "sandboxed", age: 55})
+
+      assert {:ok, [%Person{first: "erin"}]} = PeopleStore.select(%{last: "sandboxed"})
+      assert {:ok, %Person{first: "erin"}} = PeopleStore.withdraw(%{last: "sandboxed"})
+      assert [] == PeopleStore.all()
+
+      {:ok, _person} = PeopleStore.write(%Person{first: "laura", last: "sandboxed"})
+      Sandbox.shared(PeopleStore)
+      assert {:error, :not_found} = PeopleStore.one(%{last: "sandboxed"})
+    end
+
+    test "two processes' Mnesia checkouts do not see each other's records" do
+      start_people_store()
+
+      reads =
+        ["erin", "laura"]
+        |> Enum.map(fn first ->
+          Task.async(fn ->
+            :ok = Sandbox.checkout(PeopleStore)
+            {:ok, _person} = PeopleStore.write(%Person{first: first, last: "sandboxed"})
+            {first, PeopleStore.all()}
+          end)
+        end)
+        |> Task.await_many()
+
+      assert [{"erin", [%Person{first: "erin"}]}, {"laura", [%Person{first: "laura"}]}] = reads
+    end
+
+    test "a Mnesia checkout made after another owner exits starts empty" do
+      start_people_store()
+
+      task =
+        Task.async(fn ->
+          :ok = Sandbox.checkout(PeopleStore)
+          {:ok, _person} = PeopleStore.write(%Person{first: "erin", last: "sandboxed"})
+        end)
+
+      ref = Process.monitor(task.pid)
+      Task.await(task)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+      :ok = Sandbox.checkout(PeopleStore)
+      assert [] == PeopleStore.all()
+    end
+
     test "raises when the sandbox is not started" do
       Sandbox.stop()
 
@@ -210,6 +271,22 @@ defmodule ActiveMemory.SandboxTest do
     test "can be called again while started" do
       assert :ok = Sandbox.start()
     end
+  end
+
+  # PeopleStore seeds the real Person table, so a checkout that leaked through
+  # to it would see records.
+  defp start_people_store do
+    ProcessHelper.stop(PeopleStore)
+    {:ok, _pid} = PeopleStore.start_link()
+
+    on_exit(fn ->
+      ProcessHelper.stop(PeopleStore)
+      :mnesia.delete_table(Person)
+    end)
+
+    # Read straight from Mnesia: the sandbox is started and this process has no
+    # checkout, so PeopleStore.count/0 would raise.
+    assert :mnesia.table_info(Person, :size) > 0
   end
 
   # Runs `fun` in a process that does not carry this test in `$callers`, so it

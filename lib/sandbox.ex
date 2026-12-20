@@ -14,12 +14,16 @@ defmodule ActiveMemory.Sandbox do
         ActiveMemory.Sandbox.checkout(MyApp.Tokens.Store)
       end
 
-  A checkout is a private, empty table owned by the test process. Every call the
-  test makes through the normal API (`MyApp.Tokens.Store.write/1`,
-  `MyApp.ActiveRepo.one/2`, and so on) goes to it, and it disappears when the
-  test process exits. Processes started from the test with `Task`, and LiveView
-  test processes, carry the test's pid in `$callers` and use the same checkout.
-  Any other process needs `allow/3`.
+  A checkout is a private, empty table owned by the test process: a new ETS
+  table, or a Mnesia table from a pool the sandbox keeps, so Mnesia tests run
+  against real Mnesia. Every call the test makes through the normal API
+  (`MyApp.Tokens.Store.write/1`, `MyApp.ActiveRepo.one/2`, and so on) goes to
+  it. When the test process exits, an ETS checkout is deleted and a Mnesia
+  checkout is cleared and returned to the pool.
+
+  Processes started from the test with `Task`, and LiveView test processes,
+  carry the test's pid in `$callers` and use the same checkout. Any other
+  process needs `allow/3`.
 
   ## A process with no checkout
 
@@ -189,8 +193,14 @@ defmodule ActiveMemory.Sandbox do
 
   defp find_registered(table, [pid | pids], mode) do
     case :ets.lookup(@registry, {pid, table}) do
-      [{_key, found, _owner_pid}] -> physical(found, table)
-      [] -> find_registered(table, pids, mode)
+      [{_key, found, _owner_pid}] ->
+        physical(found, table)
+
+      [] ->
+        case uses_shared?(pid, table) do
+          true -> table
+          false -> find_registered(table, pids, mode)
+        end
     end
   end
 
@@ -201,9 +211,8 @@ defmodule ActiveMemory.Sandbox do
         # a checkout must die with its test.
         :ets.new(table, table.__attributes__(:table_options))
 
-      adapter ->
-        raise ArgumentError,
-              "the sandbox does not support #{inspect(adapter)} tables yet: #{inspect(table)}"
+      ActiveMemory.Adapters.Mnesia ->
+        Server.checkout_mnesia(table, self())
     end
   end
 
@@ -236,6 +245,17 @@ defmodule ActiveMemory.Sandbox do
       function_exported?(target, :__table__, 0) -> [target.__table__()]
       function_exported?(target, :__attributes__, 1) -> [target]
       true -> raise ArgumentError, "not a Store, an ActiveRepo or a Table: #{inspect(target)}"
+    end
+  end
+
+  # A Store or ActiveRepo process marks itself shared in its own dictionary, which
+  # can start before the sandbox and its registry exist. Tasks it spawns (seeding
+  # runs in tasks) carry it in $callers, so look in its dictionary too. Reached
+  # only when the registry has nothing for `pid`, so only in sandboxed tests.
+  defp uses_shared?(pid, table) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, dictionary} -> {{__MODULE__, table}, :shared} in dictionary
+      nil -> false
     end
   end
 end
