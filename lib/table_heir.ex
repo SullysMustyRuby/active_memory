@@ -1,19 +1,15 @@
 defmodule ActiveMemory.TableHeir do
-  @moduledoc """
-  Stable "owner of last resort" for the ETS tables created by `ActiveMemory.Store`.
-
-  Each ETS table is created with this process set as its ETS `:heir`. When a
-  store process terminates, ETS transfers the table to this process instead of
-  destroying it, preserving the data. When the store restarts it reclaims the
-  table via `claim/1`, so ETS data survives store crashes and restarts.
-
-  This process is started automatically by `ActiveMemory.Application`; no changes
-  to a host application's supervision tree and no changes to the `Store` API are
-  required. When the heir is not running, stores fall back to the previous
-  behaviour of creating a fresh table.
-  """
+  @moduledoc false
+  # Stable "owner of last resort" for the ETS tables that stores create.
+  #
+  # Each ETS table is created with this process as its ETS `:heir`. When a store
+  # process terminates, ETS transfers the table here instead of destroying it. When
+  # the store restarts it reclaims the table with `claim/1`, so ETS data survives store
+  # crashes and restarts. Started by `ActiveMemory.Application`.
 
   use GenServer
+
+  require Logger
 
   @name __MODULE__
 
@@ -63,7 +59,13 @@ defmodule ActiveMemory.TableHeir do
     {:noreply, MapSet.put(held_tables, table)}
   end
 
-  def handle_info(_message, held_tables), do: {:noreply, held_tables}
+  def handle_info(message, held_tables) do
+    Logger.debug("ActiveMemory.TableHeir ignored an unexpected message",
+      unexpected_message: ActiveMemory.Redact.message_shape(message)
+    )
+
+    {:noreply, held_tables}
+  end
 
   defp held?(table) do
     case :ets.whereis(table) do

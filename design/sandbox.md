@@ -190,7 +190,7 @@ telemetry event. Its `:reason` is a fixed set, `:create_failed` or
 `:clear_failed`, so it is safe to tag a metric with; Mnesia's own error term
 travels separately as `:error`.
 
-The server does not crash on an unexpected message (it logs it at `:debug`)
+The server does not crash on an unexpected message (it logs its tag at `:debug`)
 or on a pool table it cannot clear (it logs a warning and drops that table from
 the pool). If it does crash and restart, its registry table goes with it, and
 the new server deletes every pool table this node created at start. Running tests then fail

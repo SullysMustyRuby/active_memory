@@ -5,6 +5,10 @@ defmodule ActiveMemory.NotFoundError do
 
   The non-bang variants return `{:error, :not_found}` instead. Mirrors
   `Ecto.NoResultsError`.
+
+  The message names only the query's fields, never its values, since it ends up in
+  crash logs. The `:query` field holds the query as given: treat the exception as
+  you would the query when you log or serialize it.
   """
 
   defexception [:message, :table, :query]
@@ -15,7 +19,8 @@ defmodule ActiveMemory.NotFoundError do
     query = Keyword.get(opts, :query)
 
     %__MODULE__{
-      message: "no record found in #{inspect(table)} matching #{inspect(query)}",
+      message:
+        "no record found in #{inspect(table)} matching #{ActiveMemory.Redact.query_shape(query)}",
       table: table,
       query: query
     }
@@ -29,6 +34,10 @@ defmodule ActiveMemory.MultipleResultsError do
 
   Use `select/1` when many records are expected. Mirrors
   `Ecto.MultipleResultsError`.
+
+  The message names only the query's fields, never its values, since it ends up in
+  crash logs. The `:query` field holds the query as given: treat the exception as
+  you would the query when you log or serialize it.
   """
 
   defexception [:message, :table, :query, :count]
@@ -41,7 +50,8 @@ defmodule ActiveMemory.MultipleResultsError do
 
     %__MODULE__{
       message:
-        "expected at most one record in #{inspect(table)} matching #{inspect(query)} " <>
+        "expected at most one record in #{inspect(table)} matching " <>
+          "#{ActiveMemory.Redact.query_shape(query)} " <>
           "but got #{count || "several"}. Use select/1 when many records are expected.",
       table: table,
       query: query,

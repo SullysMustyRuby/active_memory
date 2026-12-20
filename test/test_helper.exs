@@ -20,6 +20,7 @@ Code.require_file("support/ttl/token_store.ex", __DIR__)
 Code.require_file("support/ttl/session.ex", __DIR__)
 Code.require_file("support/ttl/repo.ex", __DIR__)
 Code.require_file("support/process_helper.ex", __DIR__)
+Code.require_file("support/log_probe.ex", __DIR__)
 Code.require_file("support/sandbox_helper.ex", __DIR__)
 
 # start the current node as a manager uncomment for running migration tests

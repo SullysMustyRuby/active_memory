@@ -1,9 +1,7 @@
 defmodule ActiveMemory.Application do
-  @moduledoc """
-  Starts the `ActiveMemory` supervision tree, which runs the
-  `ActiveMemory.TableHeir` process that preserves ETS tables across store
-  crashes and restarts.
-  """
+  @moduledoc false
+  # Starts ActiveMemory.Supervisor with the table heir. In a test suite,
+  # `ActiveMemory.Sandbox.start/1` adds the sandbox server under the same supervisor.
 
   use Application
 

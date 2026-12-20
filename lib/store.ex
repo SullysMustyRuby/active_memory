@@ -20,6 +20,11 @@ defmodule ActiveMemory.Store do
     - `Store.withdraw/1` **Atomically** get one record matching either an attributes search or `match` query, delete the record and return it — exactly one concurrent caller wins, making it safe for take-once workloads
     - `Store.write/1` Write a record into the memory table, from a struct or an `Ecto.Changeset`. An invalid changeset is returned as `{:error, changeset}` with its `action` set to `:insert`, exactly like `c:Ecto.Repo.insert/2`
 
+  A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises
+  `ActiveMemory.NotFoundError` when nothing matches, and `ArgumentError`, naming the
+  reason, for any other error: a query naming a field the table lacks, a struct of
+  another table, or a storage failure.
+
   ## Reading a single record
   `get/1` reads by primary key — the table's first field, which is what ETS and
   Mnesia key a record on. That is `:uuid` on a table using
@@ -174,7 +179,7 @@ defmodule ActiveMemory.Store do
   > #### `before_init` and table recovery {: .warning}
   >
   > For ETS stores, the table is preserved across a store crash/restart by
-  > `ActiveMemory.TableHeir`. On such a recovery seed files are *not* re-run, but
+  > ActiveMemory's table heir process. On such a recovery seed files are *not* re-run, but
   > `before_init` methods **always** run, including on recovery. If a
   > `before_init` method writes records with unique or generated keys (for
   > example a `uuid`), running it again on recovery can create duplicates.
@@ -216,9 +221,19 @@ defmodule ActiveMemory.Store do
   defmacro __before_compile__(_env) do
     # The catch-all must compile after any handle_info clauses the using module
     # defines. Injected at the `use` site it would sit above them and swallow
-    # every custom message (timer ticks, monitors) without a trace.
+    # every custom message (timer ticks, monitors). An unknown message is logged at
+    # :debug, so a message sent to the wrong process can be found.
     quote generated: true do
-      def handle_info(_message, state), do: {:noreply, state}
+      def handle_info(message, state) do
+        require Logger
+
+        Logger.debug("ActiveMemory store ignored an unexpected message",
+          store: inspect(__MODULE__),
+          unexpected_message: ActiveMemory.Redact.message_shape(message)
+        )
+
+        {:noreply, state}
+      end
     end
   end
 
@@ -273,6 +288,7 @@ defmodule ActiveMemory.Store do
       @spec count(keyword()) :: non_neg_integer()
       def count(opts \\ []), do: Operations.count(@table, opts)
 
+      @doc false
       def create_table, do: Operations.create_table(@table)
 
       @spec delete(any()) :: :ok | {:error, any()}
@@ -308,6 +324,7 @@ defmodule ActiveMemory.Store do
       @spec reload!(map()) :: map()
       def reload!(struct), do: Operations.reload!(struct, @table)
 
+      @spec reload_seeds() :: {:ok, :seed_success} | {:error, any()}
       def reload_seeds do
         GenServer.call(__MODULE__, :reload_seeds)
       end
@@ -315,6 +332,7 @@ defmodule ActiveMemory.Store do
       @spec select(map() | list(any()), keyword()) :: {:ok, list(map())} | {:error, any()}
       def select(query, opts \\ []), do: Operations.select(query, @table, opts)
 
+      @spec state() :: any()
       def state do
         GenServer.call(__MODULE__, :state)
       end

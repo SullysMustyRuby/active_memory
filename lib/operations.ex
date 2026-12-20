@@ -1,13 +1,13 @@
 defmodule ActiveMemory.Operations do
-  @moduledoc """
-  The shared implementation of the table operations and store setup used by
-  `ActiveMemory.Store` and `ActiveMemory.ActiveRepo`.
-
-  Every function takes the table module explicitly and dispatches to that table's
-  configured adapter, applying the common validation, `uuid` handling, seeding and
-  `before_init` logic. This keeps the single-table `Store` and the multi-table
-  `Repo` sharing one implementation rather than duplicating it.
-  """
+  @moduledoc false
+  # The shared implementation of the table operations and store setup used by
+  # `ActiveMemory.Store` and `ActiveMemory.ActiveRepo`. Public only so the code those
+  # modules generate can call it; not part of the API.
+  #
+  # Every function takes the table module explicitly and dispatches to that table's
+  # configured adapter, applying the common validation, `uuid` handling, seeding and
+  # `before_init` logic, so the single-table `Store` and the multi-table `ActiveRepo`
+  # share one implementation.
 
   require Logger
 
@@ -203,7 +203,8 @@ defmodule ActiveMemory.Operations do
   def get(key, table), do: one(%{table.__attributes__(:primary_key) => key}, table)
 
   @doc """
-  Like `get/2` but raises `ActiveMemory.NotFoundError` when there is no such record.
+  Like `get/2` but raises `ActiveMemory.NotFoundError` when there is no such record,
+  and `ArgumentError`, naming the reason, for any other error.
   """
   @spec get!(any(), atom()) :: map()
   def get!(key, table) do
@@ -215,6 +216,9 @@ defmodule ActiveMemory.Operations do
         raise NotFoundError,
           table: table,
           query: %{table.__attributes__(:primary_key) => key}
+
+      {:error, reason} ->
+        raise_read_error(table, reason)
     end
   end
 
@@ -228,13 +232,15 @@ defmodule ActiveMemory.Operations do
   def get_by(query, table) when is_map(query), do: one(query, table)
 
   @doc """
-  Like `get_by/2` but raises `ActiveMemory.NotFoundError` when nothing matches.
+  Like `get_by/2` but raises `ActiveMemory.NotFoundError` when nothing matches, and
+  `ArgumentError`, naming the reason, for any other error.
   """
   @spec get_by!(map(), atom()) :: map()
   def get_by!(query, table) when is_map(query) do
     case get_by(query, table) do
       {:ok, record} -> record
       {:error, :not_found} -> raise NotFoundError, table: table, query: query
+      {:error, reason} -> raise_read_error(table, reason)
     end
   end
 
@@ -261,13 +267,15 @@ defmodule ActiveMemory.Operations do
   end
 
   @doc """
-  Like `one/2` but raises `ActiveMemory.NotFoundError` when nothing matches.
+  Like `one/2` but raises `ActiveMemory.NotFoundError` when nothing matches, and
+  `ArgumentError`, naming the reason, for any other error.
   """
   @spec one!(map() | tuple(), atom()) :: map()
   def one!(query, table) do
     case one(query, table) do
       {:ok, record} -> record
       {:error, :not_found} -> raise NotFoundError, table: table, query: query
+      {:error, reason} -> raise_read_error(table, reason)
     end
   end
 
@@ -286,11 +294,17 @@ defmodule ActiveMemory.Operations do
   def reload(_struct, _table), do: {:error, :bad_schema}
 
   @doc """
-  Like `reload/2` but raises `ActiveMemory.NotFoundError` when the record is gone.
+  Like `reload/2` but raises `ActiveMemory.NotFoundError` when the record is gone,
+  and `ArgumentError` when `struct` is not one of `table`'s, or for any other error.
   """
   @spec reload!(map(), atom()) :: map()
   def reload!(%{__struct__: table} = struct, table) do
     get!(Map.get(struct, table.__attributes__(:primary_key)), table)
+  end
+
+  def reload!(struct, table) do
+    raise ArgumentError,
+          "expected a #{inspect(table)} struct, got: #{ActiveMemory.Redact.record_shape(struct)}"
   end
 
   @doc """
@@ -445,6 +459,15 @@ defmodule ActiveMemory.Operations do
   def write(_struct, _table), do: {:error, :bad_schema}
 
   defp adapter(table), do: table.__attributes__(:adapter)
+
+  # A bang read that fails for a reason other than :not_found: a query naming a
+  # field the table lacks, or a backend failure. Raised rather than matched so the
+  # caller sees the reason instead of a CaseClauseError. Only the reason's shape is
+  # shown: a backend's error term can carry a record or a query value.
+  defp raise_read_error(table, reason) do
+    raise ArgumentError,
+          "could not read #{inspect(table)}: #{ActiveMemory.Redact.message_shape(reason)}"
+  end
 
   defp expired?(record, table) do
     case table.__attributes__(:ttl) do

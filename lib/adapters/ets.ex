@@ -1,7 +1,7 @@
 defmodule ActiveMemory.Adapters.Ets do
-  @moduledoc """
-  An adapter for storing structs in ETS
-  """
+  @moduledoc false
+  # The ETS adapter. Internal: `Store` and `ActiveRepo` reach it through
+  # `ActiveMemory.Operations`, which takes the table module and picks its adapter.
 
   alias ActiveMemory.Adapters.Adapter
   alias ActiveMemory.Adapters.Ets.Helpers
@@ -12,10 +12,6 @@ defmodule ActiveMemory.Adapters.Ets do
 
   @doc """
   Return all structs stored in a table.
-  ```elixir
-    iex:> DogStore.all(Dog)
-    [%Dog{}, %Dog{}]
-  ```
   """
   @spec all(atom()) :: list(map())
   def all(table) do
@@ -28,34 +24,13 @@ defmodule ActiveMemory.Adapters.Ets do
 
   @doc """
   Count the records stored in a table without reading them.
-  ```elixir
-    iex:> PeopleStore.count()
-    10
-  ```
   """
   @spec count(atom()) :: non_neg_integer()
   def count(table), do: table |> Sandbox.resolve() |> :ets.info(:size)
 
   @doc """
-  Create a table in ETS using an ActiveMemory.Table.
-  This function will take in the ActiveMemory.Table and parse
-  the options for the table.
-  Example Table (without auto generated uuid):
-  ```elixir
-    defmodule Test.Support.People.Person do
-      use ActiveMemory.Table,
-        options: [index: [:last, :cylon?]]
-
-      attributes do
-       ...
-      end
-    end
-  ```
-  Once the ActiveMemory.Table is defined then the in memory table can be created.
-  ```elixir
-    iex:> PeopleStore.create_table(Test.Support.People.Person)
-    :ok
-  ```
+  Create the table in ETS, or recover it if it already exists, from its
+  `ActiveMemory.Table` options. Returns `{:ok, :created}` or `{:ok, :recovered}`.
   """
   @spec create_table(atom()) :: {:ok, :created | :recovered} | {:error, any()}
   def create_table(table) do
@@ -67,10 +42,6 @@ defmodule ActiveMemory.Adapters.Ets do
 
   @doc """
   Delete a struct from a table.
-  ```elixir
-    iex:> PeopleStore.delete(%Person{}, Person)
-    :ok
-  ```
   """
   @spec delete(map(), atom()) :: :ok | {:error, any()}
   def delete(struct, table) do
@@ -84,10 +55,6 @@ defmodule ActiveMemory.Adapters.Ets do
 
   @doc """
   Delete all structs from a table.
-  ```elixir
-    iex:> PeopleStore.delete_all(Person)
-    :ok
-  ```
   """
   @spec delete_all(atom()) :: :ok
   def delete_all(table) do
@@ -96,17 +63,7 @@ defmodule ActiveMemory.Adapters.Ets do
   end
 
   @doc """
-  Find a single struct in a table using either a map query search or ActiveMemory.Query.MatchSpec.
-  using a map query
-  ```elixir
-    iex:> DogStore.one(%{name: "gem", breed: "Shaggy Black Lab"})
-    {:ok, %Dog{}}
-  ```
-  with ActiveMemory.Query.MatchSpec
-  ```elixir
-    iex:> DogStore.one(match(:name == "gem" and :breed == "Shaggy Black Lab"))
-    {:ok, %Dog{}}
-  ```
+  Find the one struct matching an attributes map or a `match/1` query.
   """
   @spec one(map() | tuple(), atom()) :: {:ok, map()} | {:error, any()}
   def one(query_map, table) when is_map(query_map) do
@@ -131,17 +88,7 @@ defmodule ActiveMemory.Adapters.Ets do
   end
 
   @doc """
-  Find a single struct in a table using either a map query search or ActiveMemory.Query.MatchSpec.
-  using a map query
-  ```elixir
-    iex:> DogStore.select(%{name: "gem", breed: "Shaggy Black Lab"})
-    {:ok, [%Dog{}, %Dog{}]}
-  ```
-  with ActiveMemory.Query.MatchSpec
-  ```elixir
-    iex:> DogStore.select(match(:name == "gem" and :breed == "Shaggy Black Lab"))
-    {:ok, [%Dog{}, %Dog{}]}
-  ```
+  Find every struct matching an attributes map or a `match/1` query.
   """
   @spec select(map() | tuple(), atom()) :: {:ok, list(map())} | {:error, any()}
   def select(query_map, table) when is_map(query_map) do
@@ -166,10 +113,6 @@ defmodule ActiveMemory.Adapters.Ets do
   The delete is performed with `:ets.select_delete/2`, so the find-and-remove is a
   single atomic ETS operation. Under concurrent access exactly one caller receives
   `{:ok, struct}` for a given record; any others receive `{:error, :not_found}`.
-  ```elixir
-    iex:> DogStore.withdraw(%{name: "gem", breed: "Shaggy Black Lab"})
-    {:ok, %Dog{}}
-  ```
   """
   @spec withdraw(map() | tuple(), atom()) :: {:ok, map()} | {:error, any()}
   def withdraw(query, table) do
@@ -186,10 +129,6 @@ defmodule ActiveMemory.Adapters.Ets do
 
   @doc """
   Save a struct to a table.
-  ```elixir
-    iex:> DogStore.write(%Dog{name: "gem", breed: "Shaggy Black Lab"})
-    {:ok, %Dog{}}
-  ```
   """
   @spec write(map(), atom()) :: {:ok, map()} | {:error, any()}
   def write(struct, table) do

@@ -12,8 +12,28 @@ defmodule Mix.Tasks.ActiveMemory.Candidates do
 
   The repo comes from `-r`/`--repo`, or from the application's `:ecto_repos`
   configuration, exactly as the `ecto.*` tasks resolve it. PostgreSQL and
-  MySQL/MariaDB are supported; the statistics sources and what counts as a "read"
-  on each are described in `ActiveMemory.Candidates`.
+  MySQL/MariaDB are supported.
+
+  ## How tables are judged
+
+  A table is a candidate when its **read/write ratio** is high and it is **small
+  enough** to hold in memory. Reads and writes come from the database's own
+  statistics:
+
+    - PostgreSQL: `pg_stat_user_tables` — reads are scans (`seq_scan + idx_scan`,
+      each query touching the table counts once), writes are rows changed
+      (`n_tup_ins + n_tup_upd + n_tup_del`).
+    - MySQL/MariaDB: `performance_schema.table_io_waits_summary_by_table` — reads
+      are row fetch operations (`COUNT_FETCH`), writes are row change operations
+      (`COUNT_INSERT + COUNT_UPDATE + COUNT_DELETE`).
+
+  The two databases count reads differently (queries vs rows), so ratios are not
+  comparable across databases — only between tables of the same one, which is what
+  matters for finding candidates.
+
+  Statistics are cumulative: since the last statistics reset on PostgreSQL, and
+  since server start on MySQL. Run against a database that has seen
+  production-like traffic, or the ratios describe nothing.
 
   ## Options
 

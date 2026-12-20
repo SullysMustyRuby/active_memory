@@ -1,33 +1,8 @@
 defmodule ActiveMemory.Candidates do
-  @moduledoc """
-  Finds database tables whose workload — read constantly, written rarely — makes
-  them candidates for an `ActiveMemory.Table`.
-
-  This is the engine behind `mix active_memory.candidates`, which runs it against
-  the host application's own Ecto repo. The analysis itself is pure, so it can also
-  be fed rows gathered any other way.
-
-  ## The heuristic
-
-  A table is a candidate when its **read/write ratio** is high and it is **small
-  enough** to hold in memory. Reads and writes come from the database's own
-  statistics:
-
-    - PostgreSQL: `pg_stat_user_tables` — reads are scans (`seq_scan + idx_scan`,
-      each query touching the table counts once), writes are rows changed
-      (`n_tup_ins + n_tup_upd + n_tup_del`).
-    - MySQL/MariaDB: `performance_schema.table_io_waits_summary_by_table` — reads
-      are row fetch operations (`COUNT_FETCH`), writes are row change operations
-      (`COUNT_INSERT + COUNT_UPDATE + COUNT_DELETE`).
-
-  The two databases count reads differently (queries vs rows), so ratios are not
-  comparable across databases — only between tables of the same one, which is what
-  matters for finding candidates.
-
-  Statistics are cumulative: since the last statistics reset on PostgreSQL, and
-  since server start on MySQL. Run against a database that has seen
-  production-like traffic, or the ratios describe nothing.
-  """
+  @moduledoc false
+  # The engine behind `mix active_memory.candidates`: the statistics queries for
+  # PostgreSQL and MySQL/MariaDB, and the pure analysis of their rows. How reads and
+  # writes are counted is documented on the mix task.
 
   defstruct [:table, :rows, :bytes, :reads, :writes, :ratio, :verdict]
 

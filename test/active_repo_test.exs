@@ -10,6 +10,7 @@ defmodule ActiveMemory.ActiveRepoTest do
   alias Test.Support.Multi.InitRepo
   alias Test.Support.Multi.Repo, as: MultiRepo
   alias Test.Support.Multi.Widget
+  alias Test.Support.LogProbe
   alias Test.Support.ProcessHelper
 
   defmodule UntaggedTable do
@@ -179,6 +180,29 @@ defmodule ActiveMemory.ActiveRepoTest do
 
       assert {:ok, %RecoveringTable{name: "kept"}} =
                RecoveringRepo.one(RecoveringTable, %{name: "kept"})
+    end
+  end
+
+  describe "an unexpected message" do
+    # The probe sees the event; :capture_log keeps it out of the test output.
+    @tag :capture_log
+    test "is logged at :debug, naming the repo, and the repo keeps running", %{pid: pid} do
+      :ok = LogProbe.attach(:repo_unexpected_message)
+
+      send(pid, :message_no_clause_handles)
+      # A call from this process is handled after the message it sent first.
+      _state = MultiRepo.state()
+
+      assert_received {:logged,
+                       %{
+                         level: :debug,
+                         meta: %{
+                           active_repo: "Test.Support.Multi.Repo",
+                           unexpected_message: ":message_no_clause_handles"
+                         }
+                       }}
+
+      assert Process.alive?(pid)
     end
   end
 

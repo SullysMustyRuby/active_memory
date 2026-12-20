@@ -49,6 +49,11 @@ defmodule ActiveMemory.ActiveRepo do
     - `ActiveRepo.withdraw/2` **Atomically** get one record from a table matching either an attributes search or `match` query, delete the record and return it — exactly one concurrent caller wins, making it safe for take-once workloads
     - `ActiveRepo.write/1` Write a record into its table, from a struct or an `Ecto.Changeset`. An invalid changeset is returned as `{:error, changeset}` with its `action` set to `:insert`, exactly like `c:Ecto.Repo.insert/2`
 
+  A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises
+  `ActiveMemory.NotFoundError` when nothing matches, and `ArgumentError`, naming the
+  reason, for any other error: a query naming a field the table lacks, a struct of
+  another table, or a storage failure.
+
   An operation for a struct or table that is not part of the `ActiveRepo` returns
   `{:error, :unknown_table}`.
 
@@ -108,8 +113,8 @@ defmodule ActiveMemory.ActiveRepo do
   method must return `{:ok, new_state}`.
 
   ## Resilience
-  ETS tables created by an `ActiveRepo` get the same `ActiveMemory.TableHeir`
-  protection as a `Store`: they survive an `ActiveRepo` crash and are reclaimed on
+  ETS tables created by an `ActiveRepo` get the same table heir protection as a
+  `Store`: they survive an `ActiveRepo` crash and are reclaimed on
   restart, and seed files are not re-run on recovery. See `ActiveMemory.Store` for
   the `before_init` recovery caveat, which applies here as well.
   """
@@ -120,9 +125,19 @@ defmodule ActiveMemory.ActiveRepo do
   defmacro __before_compile__(_env) do
     # The catch-all must compile after any handle_info clauses the using module
     # defines. Injected at the `use` site it would sit above them and swallow
-    # every custom message (timer ticks, monitors) without a trace.
+    # every custom message (timer ticks, monitors). An unknown message is logged at
+    # :debug, so a message sent to the wrong process can be found.
     quote generated: true do
-      def handle_info(_message, state), do: {:noreply, state}
+      def handle_info(message, state) do
+        require Logger
+
+        Logger.debug("ActiveMemory ActiveRepo ignored an unexpected message",
+          active_repo: inspect(__MODULE__),
+          unexpected_message: ActiveMemory.Redact.message_shape(message)
+        )
+
+        {:noreply, state}
+      end
     end
   end
 
@@ -235,6 +250,7 @@ defmodule ActiveMemory.ActiveRepo do
         Operations.reload!(struct, table)
       end
 
+      @spec reload_seeds(atom()) :: {:ok, :seed_success} | {:error, any()}
       def reload_seeds(table) when table in @tables do
         GenServer.call(__MODULE__, {:reload_seeds, table})
       end
@@ -249,6 +265,7 @@ defmodule ActiveMemory.ActiveRepo do
 
       def select(_table, _query, _opts), do: {:error, :unknown_table}
 
+      @spec state() :: any()
       def state do
         GenServer.call(__MODULE__, :state)
       end
