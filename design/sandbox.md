@@ -1,6 +1,6 @@
 # Design: test sandbox
 
-Status: decided, ready to build. Roadmap step 10 (v0.10).
+Status: built on this branch. Roadmap step 10 (v0.10).
 
 ## Problem
 
@@ -156,6 +156,21 @@ If the server crashes and restarts, it loses its allowance table and its
 monitors. Running tests then lose their allowances and fail with
 `NoCheckoutError`, which is visible. Pool tables that were checked out stay
 checked out until the next `start/1`, which clears the whole pool.
+
+### Tasks a store spawns
+
+A `Store` or `ActiveRepo` process marks itself as using the real tables in its
+own process dictionary when it starts, usually before the sandbox exists. Tasks
+it spawns, such as the seeding tasks, carry it in `$callers`. So when the
+registry has nothing for a caller, `resolve/1` also looks in that caller's
+dictionary for the mark. That lookup only runs when nothing else matched.
+
+### Naming the Mnesia table explicitly
+
+A pool table shares its record name with the real table, so every Mnesia call
+must name the physical table. The adapter's `match_object` helper used the
+one-argument form, which takes the table from the record name; it now uses
+`:mnesia.match_object/3`, which behaves the same on the real table.
 
 ### What stays shared
 

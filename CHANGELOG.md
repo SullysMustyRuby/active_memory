@@ -4,6 +4,23 @@ All notable changes to ActiveMemory are documented here. Versions follow
 [Semantic Versioning](https://semver.org); while the package is pre-1.0 a minor
 bump may carry a behavior change, and those are called out below.
 
+## Unreleased
+
+### Added
+
+- **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
+  `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
+  `ActiveMemory.Sandbox.checkout(MyApp.Store)` in a test's setup: the test gets
+  a private, empty copy of the table, and every call it makes through the normal
+  `Store` and `ActiveRepo` API goes to it, so tests that share an application's
+  store can run `async: true`. ETS checkouts are new tables deleted when the
+  test exits; Mnesia checkouts are real Mnesia tables from a pool. Processes
+  started with `Task` use the test's checkout through `$callers`; others need
+  `allow/3`. A process with no checkout raises
+  `ActiveMemory.Sandbox.NoCheckoutError` unless the sandbox was started with
+  `on_missing_checkout: :shared`. Projects that never call `start/1` see no
+  change.
+
 ## 0.9.0
 
 ### Changed
