@@ -12,6 +12,8 @@ defmodule ActiveMemory.SandboxTest do
   alias Test.Support.People.Store, as: PeopleStore
   alias Test.Support.ProcessHelper
   alias Test.Support.SandboxHelper
+  alias Test.Support.Ttl.Token
+  alias Test.Support.Ttl.TokenStore
 
   defmodule ProtectedTable do
     use ActiveMemory.Table, type: :ets, options: [access: :protected]
@@ -305,6 +307,21 @@ defmodule ActiveMemory.SandboxTest do
       owner_pid = self()
       assert {:ok, tid, ^owner_pid} = ActiveMemory.Sandbox.Server.lookup(owner_pid, Widget)
       assert is_reference(tid)
+    end
+
+    test "reads in a checkout hide an expired record" do
+      :ok = Sandbox.checkout(TokenStore)
+      {:ok, _token} = TokenStore.write(%Token{name: "reset", value: "abc"})
+
+      # expires_at is the record's last element; set it in the past, so the
+      # record is still in the checkout but expired.
+      checkout = Sandbox.resolve(Token)
+      [record] = :ets.tab2list(checkout)
+      true = :ets.insert(checkout, put_elem(record, tuple_size(record) - 1, 0))
+
+      assert 1 == :ets.info(checkout, :size)
+      assert [] == TokenStore.all()
+      assert {:error, :not_found} = TokenStore.one(%{name: "reset"})
     end
 
     test "a Task started by the test uses the test's checkout" do

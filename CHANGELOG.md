@@ -11,12 +11,12 @@ bump may carry a behavior change, and those are called out below.
 - **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
   `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
   `ActiveMemory.Sandbox.checkout(MyApp.Store)` in a test's setup: the test gets
-  its own empty copy of the table, one no other test can see, and every call it makes through the normal
-  `Store` and `ActiveRepo` API goes to it, so tests that share an application's
+  its own empty copy of the table, one no other test can see, and every call it
+  makes through the normal `Store` and `ActiveRepo` API goes to it, so tests that share an application's
   store can run `async: true`. ETS checkouts are new tables deleted when the
   test exits, and always `:public` so tasks the test starts can write to them;
   Mnesia checkouts are real Mnesia tables from a pool, returned to it only once
-  the test and every process that used the table have exited, so a process that
+  the test and every process sharing it have exited, so a process that
   outlives its test never reaches another test's checkout. Processes started with
   `Task` use the test's checkout through `$callers`; others need `allow/2`. A
   Mnesia pool table that can't be prepared is dropped from the pool, logged, and

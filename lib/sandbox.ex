@@ -14,20 +14,23 @@ defmodule ActiveMemory.Sandbox do
         ActiveMemory.Sandbox.checkout(MyApp.Tokens.Store)
       end
 
-  A checkout is a private, empty table owned by the test process: a new ETS
-  table, or a Mnesia table from a pool the sandbox keeps, so Mnesia tests run
-  against real Mnesia. Every call the test makes through the normal API
+  A checkout is the test's own empty copy of a table, one no other test can
+  see. Every call the test makes through the normal API
   (`MyApp.Tokens.Store.write/1`, `MyApp.ActiveRepo.one/2`, and so on) goes to
-  it. When the test process exits, an ETS checkout is deleted and a Mnesia
-  checkout is cleared and returned to the pool.
+  it.
+
+    * An ETS checkout is a new table owned by the test process and deleted when
+      it exits. It is always `:public`, whatever access the table declares, so
+      the processes below can write to it.
+    * A Mnesia checkout is a real Mnesia table lent from a pool the sandbox
+      keeps, so Mnesia tests run against real Mnesia. It goes back to the pool,
+      cleared, only when the test and every process that shares it have
+      exited. A process that outlives its test keeps that table, and is never
+      given another test's.
 
   Processes started from the test with `Task`, and LiveView test processes,
-  carry the test's pid in `$callers` and use the same checkout. Any other
-  process needs `allow/2`. A process that uses a Mnesia checkout keeps it until
-  it exits, even after the test that checked it out has finished: the table only
-  goes back to the pool when every process that used it is gone, so it is never
-  shared with another test. An ETS checkout is always `:public`, whatever access
-  the table declares, so those processes can write to it.
+  carry the test's pid in `$callers` and share its checkout. Any other process
+  needs `allow/2`.
 
   ## A process with no checkout
 
@@ -42,8 +45,8 @@ defmodule ActiveMemory.Sandbox do
   ## What stays shared
 
   The `Store` and `ActiveRepo` processes always use the real tables, so seeds,
-  `before_init`, `reload_seeds/0`, `state/0` and the TTL sweep act on them, not on
-  a checkout. Reads in a checkout still never return an expired record.
+  `before_init`, reloading seeds, `state/0` and the TTL sweep act on them, not
+  on a checkout. Reads in a checkout still never return an expired record.
 
   ## Telemetry
 
@@ -52,7 +55,9 @@ defmodule ActiveMemory.Sandbox do
   taken out of the pool. Metadata: `:table` (the table module), `:pool_table`
   (the pool table's name), `:reason` (`:create_failed` or `:clear_failed`, a
   fixed set that is safe to tag a metric with) and `:error` (Mnesia's own error
-  term). The checkout that hit it raises; later checkouts use a new pool table.
+  term). A failure while checking out raises in that checkout; a failure to
+  clear a table returned to the pool happens when its last user exits, and only
+  emits the event. Later checkouts use a new pool table.
 
   Projects that never call `start/1` see no change.
   """
@@ -76,7 +81,10 @@ defmodule ActiveMemory.Sandbox do
 
   For processes that don't carry the caller's pid in `$callers`. `target` is a
   `Store`, an `ActiveRepo` or a `Table`, and the caller must have checked it out.
-  The allowance ends when the caller exits.
+
+  For an ETS table the allowance ends when the caller exits, since its checkout
+  is deleted then. For a Mnesia table `allowed_pid` shares the checkout until it
+  exits itself, and the table returns to the pool only after both have exited.
 
       ActiveMemory.Sandbox.allow(MyApp.Tokens.Store, worker_pid)
   """
@@ -94,7 +102,8 @@ defmodule ActiveMemory.Sandbox do
   end
 
   @doc """
-  Give the calling process a private, empty copy of each table of `target`.
+  Give the calling process its own empty copy of each table of `target`, one no
+  other process can see until it is shared through `$callers` or `allow/2`.
 
   `target` is a `Store`, an `ActiveRepo` (all its tables) or a `Table`. Returns
   `:ok`, so it can be the last expression of a `setup` block.

@@ -35,14 +35,16 @@ end
   exists, and production never starts it. Options:
   - `on_missing_checkout: :raise` (default) or `:shared`. See below.
 - `checkout(target)`: `target` is a `Store`, an `ActiveRepo` (all
-  its tables) or a `Table`. Creates a private, empty table for each, owned by
-  the calling process. Returns `:ok`.
+  its tables) or a `Table`. Gives the calling process its own empty copy of
+  each: a new ETS table it owns, or a Mnesia table lent from the pool. Returns
+  `:ok`.
 - `shared(target)`: marks the target's tables as shared for the calling
   process, so it uses the real table instead of a checkout.
 - `allow(target, allowed_pid)`: lets another process use the calling
   process's checkout, for processes that don't inherit the test's `$callers`.
   The caller must be the owner, so there is never a second pid to transpose.
-- No `checkin` call: a checkout ends when the owning process exits.
+- No `checkin` call. An ETS checkout ends when the owning process exits; a
+  Mnesia checkout ends when the owner and every process sharing it have exited.
 
 Processes started from the test with `Task`, and LiveView test processes,
 carry the test pid in `$callers` and find the checkout without `allow/2`.
@@ -81,20 +83,23 @@ ActiveMemory.Sandbox.resolve(table) :: :ets.tid() | atom()
 
 Lookup order:
 
-1. the calling process's own checkout (process dictionary)
-2. checkouts of the pids in `$callers`, nearest first
-3. the allowances registry (a public ETS table owned by the sandbox)
-4. a table marked shared with `shared/1`: the table module itself
-5. otherwise, with `on_missing_checkout: :raise`, raise `NoCheckoutError`;
+1. the calling process's dictionary: its own checkout, a Mnesia table it
+   reached earlier, or a `shared/1` mark (the table module itself)
+2. the registry, which holds checkouts and allowances alike, for the caller and
+   then each pid in `$callers`, nearest first. A Mnesia table reached through
+   another process makes the caller a holder first (`Server.hold/1`). A pid with
+   no row whose own dictionary marks the table shared, such as a `Store`, gives
+   the table module itself
+3. otherwise, with `on_missing_checkout: :raise`, raise `NoCheckoutError`;
    with `:shared`, the table module itself
 
 When the sandbox isn't started, `resolve/1` skips all of this and returns the
 table module.
 
-The adapters call `resolve/1` before every `:ets` and `:mnesia` call. There are
-about 35 such calls today, in `Adapters.Ets`, `Adapters.Mnesia` and a few in
-`Operations`, `TableHeir` and `Store`. Schema lookups and struct building keep
-using the module, unchanged.
+The adapters call `resolve/1` at the start of every data operation: 18 places,
+all in `Adapters.Ets` and `Adapters.Mnesia`. Table creation, the heir and
+migration keep using the real table, and schema lookups and struct building
+keep using the module, unchanged.
 
 ### Cost when off
 
@@ -165,7 +170,7 @@ it, and the owning `Store` process doesn't know about checkouts.
 | The on/off flag | `Sandbox.start/1` (`:persistent_term`) | The VM stops | Nothing needed |
 | An ETS checkout | The test process | The test process exits | ETS, automatically |
 | A process's checkout map | That process's dictionary | The process exits | The runtime |
-| Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2` and `Server.register/1`) | The owner exits | The server, on the owner's `:DOWN` |
+| Allowances | `ActiveMemory.Sandbox.Server` (a public ETS table, read and written only through `Server.lookup/2`, `Server.register/1` and `Server.hold/1`) | ETS: the owner exits. Mnesia: the allowed process exits | The server, on that process's `:DOWN` |
 | The Mnesia pool | `ActiveMemory.Sandbox.Server` | The VM stops | The server clears a table and returns it to the pool when its last holder's `:DOWN` arrives, and deletes every pool table when it starts |
 
 `ActiveMemory.Sandbox.Server` is one `GenServer`, started by `start/1` as a
@@ -230,10 +235,14 @@ test code calls them.
 allowances and the Mnesia pool, which several test processes share and which
 must outlive any one of them, so it needs a process. It is supervised by
 `ActiveMemory.Supervisor`, started only by `start/1`, and exits with the
-application. Its callbacks are short: an ETS insert, a monitor, or taking a
-table from the pool. Arrivals are bounded by the number of concurrent tests.
-Nothing correctness-critical lives in `terminate/2`. Tests use
-`start_supervised!` and `assert_receive`, never `Process.sleep`.
+application. Its callbacks are short: a map update, an ETS insert or a
+monitor, plus one `clear_table` for each table returned to the pool and, once
+at start, deleting stale pool tables. Arrivals are bounded by the number of
+concurrent tests. Nothing correctness-critical lives in `terminate/2`. Tests
+start it through `Sandbox.start/1` and stop it with `Sandbox.stop/0`, and wait
+on messages with `assert_receive`. The one wait without a message, for the
+server to handle a process's exit, re-reads its state every 5 ms and fails after
+1 s (`Test.Support.SandboxHelper`).
 
 **Before you add configuration.** No application config. The sandbox and its
 one option are set by calling `start/1` from the test helper, read once into
