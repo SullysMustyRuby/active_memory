@@ -42,6 +42,9 @@ bump may carry a behavior change, and those are called out below.
 
 ### Security
 
+Published as [GHSA-f8h6-g9wm-6xw6](https://github.com/SullysMustyRuby/active_memory/security/advisories/GHSA-f8h6-g9wm-6xw6)
+(moderate). All versions before 0.8.3 are affected and have been retired on Hex.
+
 - Query values are always matched as values. In an attributes query, `:_`, an
   atom such as `:"$1"`, or a map was read as match syntax, so
   `one(%{token: :_})` could return, and `withdraw/1` could delete, a record the
