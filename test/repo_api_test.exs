@@ -455,7 +455,8 @@ defmodule ActiveMemory.RepoApiTest do
           fn -> store.one!(query) end
         ] do
       error = assert_raise StorageError, call
-      assert error.message =~ ~r/storage failure in .*#{inspect(table)}: \{:no_exists, _\}$/
+      # Mnesia's count/1 reports {:no_exists, table, :size}; the others {:no_exists, table}.
+      assert error.message =~ ~r/storage failure in .*#{inspect(table)}: \{:no_exists(, _)+\}$/
       assert :no_exists == elem(error.reason, 0)
     end
   end
