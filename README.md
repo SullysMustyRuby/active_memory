@@ -547,7 +547,7 @@ by adding `active_memory` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:active_memory, "~> 0.9.0"}
+    {:active_memory, "~> 0.10.0"}
   ]
 end
 ```
@@ -622,12 +622,11 @@ A demo application built on the current release — showing catalog data served 
 
 ## Planned Enhancements
 
-0.9.0 made misconfiguration fail loudly: table options are checked at compile time, and a store whose startup fails does not start. See the [Changelog](https://hexdocs.pm/active_memory/changelog.html) for what each release shipped.
+0.10.0 made ActiveMemory safe to test and predictable to handle: `ActiveMemory.Sandbox` isolates each test's tables so suites run `async: true`, and every function now returns one documented set of error reasons (see Upgrading from 0.9, under Installation). See the [Changelog](https://hexdocs.pm/active_memory/changelog.html) for what each release shipped.
 
-### 0.10.0 — safe to keep
-0.8.0 made ActiveMemory easy to start; 0.10.0 is to make it safe to keep — under concurrent tests, growing tables, and concurrent writers.
+### 0.11.0 — safe to keep
+0.8.0 made ActiveMemory easy to start; 0.11.0 is to make it safe to keep as tables grow and writers multiply.
 
-- **Test isolation — done, in the next release.** `ActiveMemory.Sandbox` gives each test process its own table, so test modules that share your application's store can run `async: true` — see [Testing](#testing).
 - **Secondary indexes the reads use.** Attribute queries are full scans today, and the Mnesia `index:` option builds indexes no read path consults — writes pay for maintenance, reads get nothing. Shadow index tables for ETS, `:mnesia.index_read/3` for Mnesia, so querying by attribute stays fast as tables grow. Also what makes `order_by` and pagination affordable.
 - **`update/1` and atomic counters.** `write/1` is a whole-record upsert, so concurrent field updates are last-write-wins and `updated_at` never refreshes. An `update/1` that requires the record to exist, plus an `update_counter`-style atomic increment (`:ets.update_counter/3`) — which unlocks rate limiting as a use case.
 - **Telemetry.** `[:active_memory, :write | :one | :select | :withdraw]` events with duration, table, and result, so the usual observability tooling can see the library.
@@ -635,7 +634,7 @@ A demo application built on the current release — showing catalog data served 
 - **Cluster tests in CI.** The distributed migration tests are currently excluded; `local_cluster` 2.x (`:peer` based) makes running them cheap. Includes fixing the `create_table` retry loop when a configured replica node is permanently unreachable, and partition tests documenting behavior with and without `majority: true`.
 
 ### Exploring
-Ideas under consideration once 0.10.0 lands — feedback welcome:
+Ideas under consideration once 0.11.0 lands — feedback welcome:
 
 - A replicated, partition-safe backend (Raft based, e.g. [Khepri](https://hexdocs.pm/khepri)) alongside ETS and Mnesia, for tables that must stay consistent across nodes.
 - Broadcast writes for node-local tables — an ETS table on every node, updated by publishing each write over `Phoenix.PubSub`. Eventually consistent rather than transactional, for configuration data that every node reads but that does not need a replicated Mnesia table.
