@@ -138,7 +138,11 @@ These are wrong today, whatever is decided above.
 - **G. ETS reports a table that is gone as Mnesia does.** Every ETS call on a missing table
   raised `ArgumentError` from inside the adapter, where Mnesia returned `{:no_exists, table}`. The
   ETS adapter now returns `{:error, {:no_exists, table}}` for exactly that case, and re-raises any
-  other `ArgumentError`, so both backends give the same `{:storage_error, {:no_exists, _}}`.
+  other `ArgumentError`, so both backends give the same `{:storage_error, {:no_exists, _}}`. Two
+  Mnesia gaps are closed with it: `all/1` read the table's pattern outside its transaction, so a
+  missing table exited the caller; and `count/1` used `table_info(name, :size)`, which answers `0`
+  for a table Mnesia does not know, so a missing table counted as empty. `count/1` now asks for
+  `:arity` first, which aborts for a missing table.
 - **Kept:** `reload_seeds` returns whatever error the seed file's evaluation gives, since a seed
   file is the application's own code; `create_table/1`'s errors stay internal, surfacing as a
   store that fails to start.
