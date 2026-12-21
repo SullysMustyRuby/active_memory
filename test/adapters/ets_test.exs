@@ -78,7 +78,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
         cylon?: true
       }
 
-      assert DogStore.delete(person) == {:error, :bad_schema}
+      assert DogStore.delete(person) == {:error, :wrong_table}
     end
   end
 
@@ -117,7 +117,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                DogStore.one(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -187,7 +187,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                DogStore.select(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -345,7 +345,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                DogStore.withdraw(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -461,7 +461,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
     test "returns error for a record with no schema" do
       record = %{breed: "Shaggy Black Lab", weight: "30", fixed?: false, name: "gem"}
 
-      assert {:error, :bad_schema} == DogStore.write(record)
+      assert {:error, :wrong_table} == DogStore.write(record)
     end
 
     test "returns error for a record with a different schema" do
@@ -474,7 +474,7 @@ defmodule ActiveMemory.Adapters.EtsTest do
         cylon?: true
       }
 
-      assert {:error, :bad_schema} == DogStore.write(person)
+      assert {:error, :wrong_table} == DogStore.write(person)
     end
   end
 

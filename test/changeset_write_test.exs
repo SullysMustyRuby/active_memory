@@ -168,10 +168,12 @@ defmodule ActiveMemory.ChangesetWriteTest do
       assert MultiRepo.all(Widget) == []
     end
 
-    test "a changeset on an unmanaged struct returns :unknown_table" do
+    test "a changeset on an unmanaged struct raises ArgumentError" do
       changeset = Changeset.cast({%{name: nil}, %{name: :string}}, %{"name" => "x"}, [:name])
 
-      assert MultiRepo.write(changeset) == {:error, :unknown_table}
+      assert_raise ArgumentError, ~r/got: %Ecto.Changeset\{\}/, fn ->
+        MultiRepo.write(changeset)
+      end
     end
   end
 end

@@ -21,9 +21,9 @@ defmodule ActiveMemory.Store do
     - `Store.write/1` Write a record into the memory table, from a struct or an `Ecto.Changeset`. An invalid changeset is returned as `{:error, changeset}` with its `action` set to `:insert`, exactly like `c:Ecto.Repo.insert/2`
 
   A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises
-  `ActiveMemory.NotFoundError` when nothing matches, and `ArgumentError`, naming the
-  reason, for any other error: a query naming a field the table lacks, a struct of
-  another table, or a storage failure.
+  `ActiveMemory.NotFoundError` when nothing matches, `ActiveMemory.StorageError` when
+  the backend fails, and `ArgumentError` for a query naming a field the table lacks or
+  a struct of another table. Error reasons are listed in `ActiveMemory`, under Errors.
 
   ## Reading a single record
   `get/1` reads by primary key — the table's first field, which is what ETS and
@@ -291,34 +291,35 @@ defmodule ActiveMemory.Store do
       @doc false
       def create_table, do: Operations.create_table(@table)
 
-      @spec delete(any()) :: :ok | {:error, any()}
+      @spec delete(any()) :: :ok | {:error, :wrong_table | ActiveMemory.storage_error()}
       def delete(struct), do: Operations.delete(struct, @table)
 
-      @spec delete_all() :: :ok | {:error, any()}
+      @spec delete_all() :: :ok | {:error, ActiveMemory.storage_error()}
       def delete_all, do: Operations.delete_all(@table)
 
       @spec exists?(map() | tuple(), keyword()) :: boolean()
       def exists?(query, opts \\ []), do: Operations.exists?(query, @table, opts)
 
-      @spec get(any()) :: {:ok, map()} | {:error, any()}
+      @spec get(any()) :: {:ok, map()} | {:error, :not_found | ActiveMemory.storage_error()}
       def get(key), do: Operations.get(key, @table)
 
       @spec get!(any()) :: map()
       def get!(key), do: Operations.get!(key, @table)
 
-      @spec get_by(map()) :: {:ok, map()} | {:error, any()}
+      @spec get_by(map()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
       def get_by(query), do: Operations.get_by(query, @table)
 
       @spec get_by!(map()) :: map()
       def get_by!(query), do: Operations.get_by!(query, @table)
 
-      @spec one(map() | list(any())) :: {:ok, map()} | {:error, any()}
+      @spec one(map() | tuple()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
       def one(query), do: Operations.one(query, @table)
 
-      @spec one!(map() | list(any())) :: map()
+      @spec one!(map() | tuple()) :: map()
       def one!(query), do: Operations.one!(query, @table)
 
-      @spec reload(map()) :: {:ok, map()} | {:error, any()}
+      @spec reload(map()) ::
+              {:ok, map()} | {:error, :not_found | :wrong_table | ActiveMemory.storage_error()}
       def reload(struct), do: Operations.reload(struct, @table)
 
       @spec reload!(map()) :: map()
@@ -329,7 +330,8 @@ defmodule ActiveMemory.Store do
         GenServer.call(__MODULE__, :reload_seeds)
       end
 
-      @spec select(map() | list(any()), keyword()) :: {:ok, list(map())} | {:error, any()}
+      @spec select(map() | tuple(), keyword()) ::
+              {:ok, list(map())} | {:error, :invalid_query | ActiveMemory.storage_error()}
       def select(query, opts \\ []), do: Operations.select(query, @table, opts)
 
       @spec state() :: any()
@@ -337,11 +339,12 @@ defmodule ActiveMemory.Store do
         GenServer.call(__MODULE__, :state)
       end
 
-      @spec withdraw(map() | list(any())) :: {:ok, map()} | {:error, any()}
+      @spec withdraw(map() | tuple()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
       def withdraw(query), do: Operations.withdraw(query, @table)
 
       @spec write(map() | Ecto.Changeset.t()) ::
-              {:ok, map()} | {:error, Ecto.Changeset.t() | any()}
+              {:ok, map()}
+              | {:error, Ecto.Changeset.t() | :wrong_table | ActiveMemory.storage_error()}
       def write(struct_or_changeset), do: Operations.write(struct_or_changeset, @table)
 
       @impl true

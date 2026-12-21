@@ -35,14 +35,61 @@ defmodule Test.Support.Api.CompositeKey do
   end
 end
 
+# Tables whose stores are never started, so their ETS or Mnesia table never exists.
+# Deleting a live table instead races Mnesia's own clean-up: count/1 reads the
+# table's size directly and can still see a table a transaction already cannot.
+defmodule Test.Support.Api.NeverCreatedEts do
+  use ActiveMemory.Table, type: :ets
+
+  attributes do
+    field(:name)
+    field(:planet)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedEtsStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedEts
+end
+
+defmodule Test.Support.Api.NeverCreatedTtl do
+  use ActiveMemory.Table, type: :ets, ttl: 1_000
+
+  attributes do
+    field(:name)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedTtlStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedTtl
+end
+
+defmodule Test.Support.Api.NeverCreatedMnesia do
+  use ActiveMemory.Table, type: :mnesia
+
+  attributes do
+    field(:name)
+    field(:planet)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedMnesiaStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedMnesia
+end
+
 defmodule ActiveMemory.RepoApiTest do
   use ExUnit.Case, async: false
 
   alias ActiveMemory.MultipleResultsError
   alias ActiveMemory.NotFoundError
   alias ActiveMemory.Operations
+  alias ActiveMemory.StorageError
   alias Test.Support.Api.CompositeKey
   alias Test.Support.Api.Listing
+  alias Test.Support.Api.NeverCreatedEts
+  alias Test.Support.Api.NeverCreatedEtsStore
+  alias Test.Support.Api.NeverCreatedMnesia
+  alias Test.Support.Api.NeverCreatedMnesiaStore
+  alias Test.Support.Api.NeverCreatedTtlStore
   alias Test.Support.Api.MisplacedKey
   alias Test.Support.Comets.Comet
   alias Test.Support.Comets.Store, as: CometStore
@@ -162,7 +209,9 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "is false for a query the schema does not have" do
-      refute PlanetStore.exists?(%{nonsense: true})
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
+        PlanetStore.exists?(%{nonsense: true})
+      end
     end
   end
 
@@ -223,7 +272,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "get_by!/1 raises ArgumentError naming the reason for a field the table lacks" do
-      assert_raise ArgumentError, ~r/could not read .*Planet: :query_schema_mismatch/, fn ->
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
         PlanetStore.get_by!(%{nonsense: true})
       end
     end
@@ -253,7 +302,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "raises ArgumentError naming the reason for a field the table lacks" do
-      assert_raise ArgumentError, ~r/could not read .*Planet: :query_schema_mismatch/, fn ->
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
         PlanetStore.one!(%{nonsense: true})
       end
     end
@@ -290,7 +339,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "returns bad_schema for a struct from another table" do
-      assert PlanetStore.reload(%Comet{name: "Halley"}) == {:error, :bad_schema}
+      assert PlanetStore.reload(%Comet{name: "Halley"}) == {:error, :wrong_table}
     end
   end
 
@@ -381,6 +430,22 @@ defmodule ActiveMemory.RepoApiTest do
     end
   end
 
+  describe "the ets adapter" do
+    test "a table that does not exist is a storage error, as on Mnesia" do
+      record = %NeverCreatedEts{name: "Mars", planet: "Sol"}
+
+      assert_storage_failures(NeverCreatedEtsStore, record, %{planet: "Sol"})
+    end
+
+    test "a sweep of a ttl table that does not exist is a storage error" do
+      assert_raise StorageError, ~r/storage failure in .*NeverCreatedTtl/, fn ->
+        NeverCreatedTtlStore.count(sweep: true)
+      end
+
+      assert_raise StorageError, fn -> NeverCreatedTtlStore.exists?(%{name: "x"}, sweep: true) end
+    end
+  end
+
   describe "the mnesia adapter" do
     setup do
       ProcessHelper.stop(MoonStore)
@@ -405,18 +470,52 @@ defmodule ActiveMemory.RepoApiTest do
       assert MoonStore.all(order_by: :name) |> Enum.map(& &1.name) == ["Io", "Luna"]
     end
 
-    test "a read of a table that no longer exists returns an error, and get!/1 raises naming it" do
-      ProcessHelper.stop(MoonStore)
-      {:atomic, :ok} = :mnesia.delete_table(Moon)
+    test "a table that does not exist is a storage error" do
+      record = %NeverCreatedMnesia{name: "Luna", planet: "Earth"}
 
-      assert {:error, reason} = MoonStore.get("Luna")
-      assert :no_exists == elem(reason, 0)
-      assert {:error, reason} = MoonStore.select(%{planet: "Earth"})
-      assert :no_exists == elem(reason, 0)
+      assert_storage_failures(NeverCreatedMnesiaStore, record, %{planet: "Earth"})
+    end
+  end
 
-      assert_raise ArgumentError, ~r/could not read .*Moon: \{:no_exists, _\}$/, fn ->
-        MoonStore.get!("Luna")
-      end
+  # Every public function on a table that does not exist: the tagged-tuple ones return
+  # {:storage_error, {:no_exists, _}}, the rest raise StorageError naming the table
+  # and the reason's shape only.
+  defp assert_storage_failures(store, record, query) do
+    table = record.__struct__
+    key = Map.get(record, table.__attributes__(:primary_key))
+
+    for {name, result} <- [
+          get: store.get(key),
+          get_by: store.get_by(query),
+          one: store.one(query),
+          select: store.select(query),
+          withdraw: store.withdraw(query),
+          write: store.write(record),
+          delete: store.delete(record),
+          delete_all: store.delete_all()
+        ] do
+      assert {:error, {:storage_error, reason}} = result, "#{name} returned #{inspect(result)}"
+      assert :no_exists == elem(reason, 0)
+    end
+
+    for {name, call} <- [
+          all: fn -> store.all() end,
+          count: fn -> store.count() end,
+          exists?: fn -> store.exists?(query) end,
+          get!: fn -> store.get!(key) end,
+          one!: fn -> store.one!(query) end
+        ] do
+      error =
+        try do
+          call.()
+          flunk("expected #{name} to raise StorageError, it returned")
+        rescue
+          error in StorageError -> error
+        end
+
+      # Mnesia's count/1 reports {:no_exists, table, :size}; the others {:no_exists, table}.
+      assert error.message =~ ~r/storage failure in .*#{inspect(table)}: \{:no_exists(, _)+\}$/
+      assert :no_exists == elem(error.reason, 0)
     end
   end
 end

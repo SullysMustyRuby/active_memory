@@ -15,11 +15,17 @@ defmodule ActiveMemory.Adapters.Mnesia do
   @doc """
   Return all structs stored in a table.
   """
-  @spec all(atom()) :: list(map())
+  @spec all(atom()) :: list(map()) | {:error, any()}
   def all(table) do
     name = Sandbox.resolve(table)
 
-    case match_object(name, :mnesia.table_info(name, :wild_pattern)) do
+    # The pattern is read inside the transaction, so a table that does not exist
+    # aborts it rather than exiting the caller.
+    read_all = fn ->
+      :mnesia.match_object(name, :mnesia.table_info(name, :wild_pattern), :read)
+    end
+
+    case :mnesia.transaction(read_all) do
       {:atomic, []} -> []
       {:atomic, records} -> Enum.into(records, [], &to_struct(&1, table))
       {:aborted, message} -> {:error, message}
@@ -29,8 +35,19 @@ defmodule ActiveMemory.Adapters.Mnesia do
   @doc """
   Count the records stored in a table without reading them.
   """
-  @spec count(atom()) :: non_neg_integer()
-  def count(table), do: table |> Sandbox.resolve() |> :mnesia.table_info(:size)
+  # table_info(name, :size) answers 0 for a table Mnesia does not know, rather than
+  # aborting, so a missing table would count as empty. :arity aborts for it, so it
+  # is asked first; the exit becomes the {:error, reason} the other reads return.
+  # A table deleted by another process between the two calls still counts as 0:
+  # the two reads are not one operation.
+  @spec count(atom()) :: non_neg_integer() | {:error, any()}
+  def count(table) do
+    name = Sandbox.resolve(table)
+    _arity = :mnesia.table_info(name, :arity)
+    :mnesia.table_info(name, :size)
+  catch
+    :exit, {:aborted, reason} -> {:error, reason}
+  end
 
   @doc """
   Create the table in Mnesia, or recover it if it already exists, from its

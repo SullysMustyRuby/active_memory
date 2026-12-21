@@ -8,6 +8,11 @@ bump may carry a behavior change, and those are called out below.
 
 ### Added
 
+- **`ActiveMemory.StorageError`**, raised when ETS or Mnesia fails in a function
+  that returns a plain value. Its message names the table and the reason's shape;
+  its `:reason` field holds the backend's term.
+- **The `ActiveMemory.storage_error/0` and `ActiveMemory.read_error/0` types**, and
+  an Errors section in the `ActiveMemory` docs listing every reason.
 - **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
   `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
   `ActiveMemory.Sandbox.checkout(MyApp.Store)` in a test's setup: the test gets
@@ -33,6 +38,20 @@ bump may carry a behavior change, and those are called out below.
 
 ### Changed
 
+- **Breaking: one documented set of error reasons.** Functions that return
+  `{:error, reason}` now return `:not_found`, `:invalid_query`, `:wrong_table`,
+  `{:storage_error, term}`, or an invalid `Ecto.Changeset` from `write`, and their
+  `@spec`s say which. `:bad_schema` is now `:wrong_table`; `:query_schema_mismatch`
+  and `:bad_select_query` are now `:invalid_query`; a Mnesia error term, or ETS
+  failing on a table that is gone, is now `{:storage_error, term}`. See
+  [Upgrading from 0.9](readme.html#upgrading-from-0-9) for what to search for.
+- **Breaking: an `ActiveRepo` given a table, or a struct of a table, it does not
+  hold raises `ArgumentError`** instead of returning `{:error, :unknown_table}`. Its
+  bang functions raised `FunctionClauseError`; they raise `ArgumentError` too.
+- **Breaking: functions that return a plain value raise when they cannot.** `all/1`,
+  `count/1` and `exists?/2` raise `ActiveMemory.StorageError` when ETS or Mnesia
+  fails, and `exists?/2` raises `ArgumentError` for a query naming a field the table
+  lacks, where it returned `false`.
 - **Internal modules are no longer in the published docs:** ActiveMemory.Operations,
   ActiveMemory.Adapters.Ets, ActiveMemory.Adapters.Mnesia,
   ActiveMemory.Adapters.Mnesia.Migration, ActiveMemory.TableHeir,
@@ -40,11 +59,11 @@ bump may carry a behavior change, and those are called out below.
   still works, but they are not part of the API and may change in any release.
   How `mix active_memory.candidates` counts reads and writes is now documented on
   the task. A store's generated `create_table/0` is hidden too.
-- **A bang read raises `ArgumentError` for an error other than `:not_found`.**
-  `get!`, `get_by!`, `one!` and `reload!` raised `CaseClauseError` or
-  `FunctionClauseError` for a query naming a field the table lacks, a struct of
-  another table, or a storage failure; they now raise `ArgumentError` naming the
-  reason.
+- **A bang read raises a clear error for anything but `:not_found`.** `get!`,
+  `get_by!`, `one!` and `reload!` raised `CaseClauseError` or `FunctionClauseError`
+  for a query naming a field the table lacks, a struct of another table, or a
+  storage failure. They now raise `ArgumentError` for the first two and
+  `ActiveMemory.StorageError` for a storage failure.
 - **`Store`, `ActiveRepo` and the table heir log an unexpected message** at
   `:debug` instead of dropping it silently. The log line shows the message's tag
   (`{:token, _}`), never its contents.
@@ -57,15 +76,19 @@ bump may carry a behavior change, and those are called out below.
   token to the crash log. Their messages now name the query's fields
   (`fields [:token]`). The exception's `:query` field still holds the query as
   given, so code that logs or serializes the exception struct handles it as it
-  would the query. The new
-  `ArgumentError`s from the bang reads show a struct's module and an error's tag,
-  and the sandbox server's unexpected-message log shows the message's tag only.
+  would the query. `ActiveMemory.StorageError`, and the `ArgumentError`s raised by
+  the bang reads and by an `ActiveRepo`, show only a struct's module and an error's
+  tag. The sandbox server's unexpected-message log shows only the message's tag.
 
 ### Fixed
 
 - **A Mnesia `one`, `get`, `get_by` or `select` whose transaction aborts** (for
-  example, the table does not exist) returns `{:error, reason}` instead of raising
-  `WithClauseError`.
+  example, the table does not exist) returns `{:error, {:storage_error, reason}}`
+  instead of raising `WithClauseError`, and Mnesia `all/1` on a table that does not
+  exist raises `ActiveMemory.StorageError` instead of exiting the caller.
+- **The TTL sweep raises `ActiveMemory.StorageError`** when it cannot read its table
+  or delete an expired record, instead of raising `Protocol.UndefinedError` or
+  ignoring the failed delete.
 - **The `ActiveMemory.Table` docs no longer say a Mnesia index speeds up reads.**
   ActiveMemory's reads do not use indexes yet.
 

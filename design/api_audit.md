@@ -125,13 +125,33 @@ These are wrong today, whatever is decided above.
   `Operations`, `TableHeir`, `Application` and `Candidates`. The public docs name the table heir
   in words rather than linking to its module.
 
-## Open for PR 2
+## Decided for PR 2 (21 Dec 2026)
 
-- **Which exception a bang read raises for a storage failure.** PR 1 raises `ArgumentError` for
-  every error but `:not_found`, and documents that this includes storage failures. A failed
-  Mnesia transaction is not a bad argument, though. With `{:storage_error, term}` in place, a bang
-  read could raise a dedicated exception (`ActiveMemory.StorageError`, say) for that reason and keep
-  `ArgumentError` for `:invalid_query` and `:wrong_table`. Raised in the external review of PR #34.
+- **E. A storage failure raises `ActiveMemory.StorageError`** wherever a function cannot return a
+  tagged tuple: `all/1`, `count/1`, `exists?/2` and the bang reads. `ArgumentError` stays for
+  `:invalid_query` and `:wrong_table`, which really are bad arguments. Raised in the external
+  review of PR #34.
+- **F. `exists?/2` raises instead of returning `false`.** It returned `false` for any error, so a
+  misspelled field or a storage failure read as "no such record": a discarded error, P0 in
+  SystemArchitectureStandards adoption.md. It returns a boolean like `count/1`, so it follows the
+  same rule: `ArgumentError` for an invalid query, `StorageError` for a storage failure.
+- **G. ETS reports a table that is gone as Mnesia does.** Every ETS call on a missing table
+  raised `ArgumentError` from inside the adapter, where Mnesia returned `{:no_exists, table}`. The
+  ETS adapter now returns `{:error, {:no_exists, table}}` for exactly that case, and re-raises any
+  other `ArgumentError`, so both backends give the same `{:storage_error, {:no_exists, _}}`. Two
+  Mnesia gaps are closed with it: `all/1` read the table's pattern outside its transaction, so a
+  missing table exited the caller; and `count/1` used `table_info(name, :size)`, which answers `0`
+  for a table Mnesia does not know, so a missing table counted as empty. `count/1` now asks for
+  `:arity` first, which aborts for a missing table. A table deleted by another process between
+  those two calls still counts as 0; deleting a table under a running store is not a supported
+  lifecycle, so this is documented rather than closed.
+- **H. The TTL sweep raises `StorageError`** when it cannot read the table or delete an expired
+  record. It piped `all/1`'s result into `Enum.each/2`, so an error tuple raised
+  `Protocol.UndefinedError`, and it ignored each delete's result. Raised in the external review
+  of PR #35.
+- **Kept:** `reload_seeds` returns whatever error the seed file's evaluation gives, since a seed
+  file is the application's own code; `create_table/1`'s errors stay internal, surfacing as a
+  store that fails to start.
 
 ## Delivery
 
@@ -142,5 +162,5 @@ Two pull requests, so the breaking one is small enough to review on its own:
    `:not_found`; Mnesia `one` and `select` return `{:error, reason}` on an abort; the three silent
    `handle_info/2` catch-alls log at `:debug`; the index docs say reads don't use indexes;
    exceptions and log lines show shapes, never values (bug 6).
-2. **Breaking, for 0.10.0:** decisions A to C, with the "Upgrading from 0.9" section in the README
-   and changelog.
+2. **Breaking, for 0.10.0:** decisions A to C and E to G, with the "Upgrading from 0.9" section in
+   the README and changelog.

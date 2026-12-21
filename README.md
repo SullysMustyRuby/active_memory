@@ -189,7 +189,7 @@ With `@primary_key false` the first declared field becomes the table key. Virtua
 - `Store.withdraw/1` Atomically get one record matching either an attributes search or `match` query, delete the record and return it. The find-and-delete is a single atomic operation (`:ets.select_delete/2` for ETS, a `:mnesia.transaction/1` for Mnesia), so under concurrent access exactly one caller receives `{:ok, record}` for a given record and any others receive `{:error, :not_found}`. This makes `withdraw/1` safe for take-once workloads such as one time use tokens.
 - `Store.write/1` Write a record into the memory table. Takes a struct or an `Ecto.Changeset`; an invalid changeset is returned as `{:error, changeset}` with its `action` set, exactly like `c:Ecto.Repo.insert/2`
 
-A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises `ActiveMemory.NotFoundError` when nothing matches, and `ArgumentError`, naming the reason, for any other error: a query naming a field the table lacks, a struct of another table, or a storage failure.
+A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises `ActiveMemory.NotFoundError` when nothing matches, `ActiveMemory.StorageError` when ETS or Mnesia fails, and `ArgumentError` for a query naming a field the table lacks or a struct of another table. The functions that return `{:error, reason}` use the reasons listed under [Errors](https://hexdocs.pm/active_memory/ActiveMemory.html#module-errors): `:not_found`, `:invalid_query`, `:wrong_table` and `{:storage_error, term}`.
 
 ## Reading, counting, ordering
 Reads by primary key, and the counts, come out the way an Ecto user expects. The primary key is the table's first field — `:uuid` on a table using `auto_generate_uuid: true`, an Ecto schema's declared key, or the first field declared:
@@ -447,7 +447,7 @@ MyApp.ActiveRepo.delete_all(Person)
 - `ActiveRepo.select/3` Get all records from a table matching either an attributes search or `match` query, optionally ordered and paged
 - `ActiveRepo.withdraw/2` Atomically get one record from a table matching either an attributes search or `match` query, delete the record and return it — the same take-once guarantee as `Store.withdraw/1`
 - `ActiveRepo.write/1` Write a record into its table. Takes a struct or an `Ecto.Changeset`; an invalid changeset is returned as `{:error, changeset}` with its `action` set, exactly like `c:Ecto.Repo.insert/2`
-- An operation for a struct or table that is not part of the `ActiveRepo` returns `{:error, :unknown_table}`.
+- An operation for a struct or table that is not part of the `ActiveRepo` raises `ArgumentError`.
 
 ### Per-table options
 Each `tables:` entry is a table module or a `{table, opts}` tuple. Per-table `seed_file` and `before_init` work exactly as they do for a `Store`; `initial_state` is an `ActiveRepo`-level option (one process, one state). Seeding, the [query interface](#query-interface) and [Resilience](#resilience) all behave the same as for a `Store` — including the [`before_init` recovery caveat](#before-init).
@@ -553,6 +553,22 @@ end
 ```
 
 Check out the [documentation on hexdocs](https://hexdocs.pm/active_memory), the [Coming from Ecto](https://hexdocs.pm/active_memory/coming_from_ecto.html) guide, and the [changelog](https://hexdocs.pm/active_memory/changelog.html).
+
+### Upgrading from 0.9
+0.10.0 gives every function one documented set of error reasons, and raises where a function returns a plain value. Search your code for the old atoms:
+
+| 0.9 | 0.10 |
+|---|---|
+| `{:error, :bad_schema}` (a struct of another table) | `{:error, :wrong_table}` |
+| `{:error, :query_schema_mismatch}`, `{:error, :bad_select_query}` | `{:error, :invalid_query}` |
+| a Mnesia error term, such as `{:error, {:no_exists, MyApp.Person}}` | `{:error, {:storage_error, term}}`, with the same term inside |
+| an ETS `ArgumentError` on a table that is gone | `{:error, {:storage_error, {:no_exists, MyApp.Person}}}`, as on Mnesia |
+| `{:error, :unknown_table}` from an `ActiveRepo` | raises `ArgumentError` |
+| `all/1` crashing on a table that is gone, and `count/1` crashing (Mnesia) or returning `:undefined` (ETS) | raises `ActiveMemory.StorageError` |
+| `exists?/2` returning `false` for a query naming a field the table lacks | raises `ArgumentError` |
+| a bang read raising `CaseClauseError` for an error other than not found | raises `ArgumentError` for an invalid query or a struct of another table, `ActiveMemory.StorageError` for a storage failure |
+
+`{:error, :not_found}` and the `Ecto.Changeset` returned by an invalid `write` are unchanged.
 
 ### Upgrading from 0.7
 Two behavior changes in 0.8.0 can require code updates:

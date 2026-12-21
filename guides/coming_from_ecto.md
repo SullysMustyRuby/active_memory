@@ -129,7 +129,8 @@ end
 
 `Repo.get` returns `nil` when nothing matches; ActiveMemory returns
 `{:error, :not_found}`, and the bang variants raise `ActiveMemory.NotFoundError`
-(and `ArgumentError`, naming the reason, for any other error).
+(and `ActiveMemory.StorageError` when ETS or Mnesia fails, or `ArgumentError` for a
+query naming a field the table lacks).
 The tagged tuple is the house style throughout the library.
 
 The multiple-results behavior does match Ecto: `one/1` and `get_by/1` raise

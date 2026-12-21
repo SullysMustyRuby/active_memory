@@ -60,6 +60,37 @@ defmodule ActiveMemory.MultipleResultsError do
   end
 end
 
+defmodule ActiveMemory.StorageError do
+  @moduledoc """
+  Raised when the storage backend fails in a function that returns a plain value
+  rather than a tagged tuple: `all/1`, `count/1`, `exists?/2`, and the bang reads
+  (`get!`, `get_by!`, `one!`, `reload!`). A Mnesia transaction that aborts, or a
+  table that does not exist, is such a failure.
+
+  The functions that return tagged tuples return `{:error, {:storage_error, reason}}`
+  instead, with the same `reason`.
+
+  The message names the table and the reason's shape only (`{:no_exists, _}`), since
+  it ends up in crash logs. The `:reason` field holds the backend's own term: treat
+  the exception as you would a record when you log or serialize it.
+  """
+
+  defexception [:message, :table, :reason]
+
+  @impl true
+  def exception(opts) do
+    table = Keyword.fetch!(opts, :table)
+    reason = Keyword.fetch!(opts, :reason)
+
+    %__MODULE__{
+      message:
+        "storage failure in #{inspect(table)}: #{ActiveMemory.Redact.message_shape(reason)}",
+      table: table,
+      reason: reason
+    }
+  end
+end
+
 defmodule ActiveMemory.Sandbox.NoCheckoutError do
   @moduledoc """
   Raised when the sandbox is started and a process uses a table it has not
