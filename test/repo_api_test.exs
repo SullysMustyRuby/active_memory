@@ -35,6 +35,35 @@ defmodule Test.Support.Api.CompositeKey do
   end
 end
 
+# Tables whose stores are never started, so their ETS or Mnesia table never exists.
+# Deleting a live table instead races Mnesia's own clean-up: count/1 reads the
+# table's size directly and can still see a table a transaction already cannot.
+defmodule Test.Support.Api.NeverCreatedEts do
+  use ActiveMemory.Table, type: :ets
+
+  attributes do
+    field(:name)
+    field(:planet)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedEtsStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedEts
+end
+
+defmodule Test.Support.Api.NeverCreatedMnesia do
+  use ActiveMemory.Table, type: :mnesia
+
+  attributes do
+    field(:name)
+    field(:planet)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedMnesiaStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedMnesia
+end
+
 defmodule ActiveMemory.RepoApiTest do
   use ExUnit.Case, async: false
 
@@ -44,6 +73,10 @@ defmodule ActiveMemory.RepoApiTest do
   alias ActiveMemory.StorageError
   alias Test.Support.Api.CompositeKey
   alias Test.Support.Api.Listing
+  alias Test.Support.Api.NeverCreatedEts
+  alias Test.Support.Api.NeverCreatedEtsStore
+  alias Test.Support.Api.NeverCreatedMnesia
+  alias Test.Support.Api.NeverCreatedMnesiaStore
   alias Test.Support.Api.MisplacedKey
   alias Test.Support.Comets.Comet
   alias Test.Support.Comets.Store, as: CometStore
@@ -385,12 +418,10 @@ defmodule ActiveMemory.RepoApiTest do
   end
 
   describe "the ets adapter" do
-    test "a table that no longer exists is a storage error, as on Mnesia" do
-      :ok = start_store(PlanetStore, Planet)
-      ProcessHelper.stop(PlanetStore)
-      true = :ets.delete(Planet)
+    test "a table that does not exist is a storage error, as on Mnesia" do
+      record = %NeverCreatedEts{name: "Mars", planet: "Sol"}
 
-      assert_storage_failures(PlanetStore, %Planet{name: "Mars"}, %{name: "Mars"})
+      assert_storage_failures(NeverCreatedEtsStore, record, %{planet: "Sol"})
     end
   end
 
@@ -418,11 +449,10 @@ defmodule ActiveMemory.RepoApiTest do
       assert MoonStore.all(order_by: :name) |> Enum.map(& &1.name) == ["Io", "Luna"]
     end
 
-    test "a table that no longer exists is a storage error" do
-      ProcessHelper.stop(MoonStore)
-      {:atomic, :ok} = :mnesia.delete_table(Moon)
+    test "a table that does not exist is a storage error" do
+      record = %NeverCreatedMnesia{name: "Luna", planet: "Earth"}
 
-      assert_storage_failures(MoonStore, %Moon{name: "Luna", planet: "Earth"}, %{planet: "Earth"})
+      assert_storage_failures(NeverCreatedMnesiaStore, record, %{planet: "Earth"})
     end
   end
 
