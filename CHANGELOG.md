@@ -4,14 +4,16 @@ All notable changes to ActiveMemory are documented here. Versions follow
 [Semantic Versioning](https://semver.org); while the package is pre-1.0 a minor
 bump may carry a behavior change, and those are called out below.
 
-## Unreleased
+## 0.10.0
 
 ### Added
 
 - **`ActiveMemory.StorageError`**, raised when ETS or Mnesia fails in a function
   that returns a plain value. Its message names the table and the reason's shape;
   its `:reason` field holds the backend's term.
-- **The `ActiveMemory.storage_error/0` and `ActiveMemory.read_error/0` types**, and
+- **A `LICENSE` file**, the MIT text the package has always declared, now included
+  in the Hex package.
+- **The `t:ActiveMemory.storage_error/0` and `t:ActiveMemory.read_error/0` types**, and
   an Errors section in the `ActiveMemory` docs listing every reason.
 - **`ActiveMemory.Sandbox`, per-test table isolation.** Start it in
   `test/test_helper.exs` with `ActiveMemory.Sandbox.start()` and call
@@ -43,8 +45,8 @@ bump may carry a behavior change, and those are called out below.
   `{:storage_error, term}`, or an invalid `Ecto.Changeset` from `write`, and their
   `@spec`s say which. `:bad_schema` is now `:wrong_table`; `:query_schema_mismatch`
   and `:bad_select_query` are now `:invalid_query`; a Mnesia error term, or ETS
-  failing on a table that is gone, is now `{:storage_error, term}`. See
-  [Upgrading from 0.9](readme.html#upgrading-from-0-9) for what to search for.
+  failing on a table that is gone, is now `{:storage_error, term}`. The README's
+  Upgrading from 0.9 section, under Installation, lists what to search for.
 - **Breaking: an `ActiveRepo` given a table, or a struct of a table, it does not
   hold raises `ArgumentError`** instead of returning `{:error, :unknown_table}`. Its
   bang functions raised `FunctionClauseError`; they raise `ArgumentError` too.

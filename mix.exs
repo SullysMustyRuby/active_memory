@@ -6,7 +6,7 @@ defmodule ActiveMemory.MixProject do
   @github "https://github.com/SullysMustyRuby/active_memory"
   @license "MIT"
   @name "ActiveMemory"
-  @version "0.9.0"
+  @version "0.10.0"
 
   def project do
     [
@@ -76,7 +76,7 @@ defmodule ActiveMemory.MixProject do
       name: @app,
       maintainers: [@author],
       licenses: [@license],
-      files: ~w(mix.exs lib guides README.md CHANGELOG.md),
+      files: ~w(mix.exs lib guides README.md CHANGELOG.md LICENSE),
       links: %{"Github" => @github}
     ]
   end
