@@ -13,18 +13,21 @@ defmodule ActiveMemory.Operations do
 
   alias ActiveMemory.MultipleResultsError
   alias ActiveMemory.NotFoundError
+  alias ActiveMemory.Redact
+  alias ActiveMemory.StorageError
 
   @doc """
   Get every record in `table`, optionally ordered and paged.
 
-  See `order/2` for the `:order_by`, `:limit` and `:offset` options.
+  See `order/2` for the `:order_by`, `:limit` and `:offset` options. Raises
+  `ActiveMemory.StorageError` when the backend fails.
   """
   @spec all(atom(), keyword()) :: list(map())
   def all(table, opts \\ []) do
-    table
-    |> adapter(table).all()
-    |> reject_expired(table)
-    |> arrange(opts)
+    case adapter(table).all(table) do
+      records when is_list(records) -> records |> reject_expired(table) |> arrange(opts)
+      {:error, reason} -> raise StorageError, table: table, reason: reason
+    end
   end
 
   @doc """
@@ -104,7 +107,11 @@ defmodule ActiveMemory.Operations do
   @spec count(atom(), keyword()) :: non_neg_integer()
   def count(table, opts \\ []) do
     maybe_sweep(table, opts)
-    adapter(table).count(table)
+
+    case adapter(table).count(table) do
+      size when is_integer(size) -> size
+      {:error, reason} -> raise StorageError, table: table, reason: reason
+    end
   end
 
   @doc """
@@ -137,24 +144,28 @@ defmodule ActiveMemory.Operations do
   reports whether a record was present. `withdraw/2` is the query based,
   atomic alternative that returns `{:error, :not_found}` when nothing matched.
 
-  Returns `:ok` for a struct matching `table` or for `nil`, and
-  `{:error, :bad_schema}` when the struct does not match `table`.
+  Returns `:ok` for a struct matching `table` or for `nil`, `{:error, :wrong_table}`
+  when the struct does not match `table`, and `{:error, {:storage_error, reason}}`
+  when the backend fails.
   """
-  @spec delete(any(), atom()) :: :ok | {:error, any()}
-  def delete(%{__struct__: table} = struct, table), do: adapter(table).delete(struct, table)
+  @spec delete(any(), atom()) :: :ok | {:error, :wrong_table | ActiveMemory.storage_error()}
+  def delete(%{__struct__: table} = struct, table) do
+    struct |> adapter(table).delete(table) |> public_result()
+  end
 
   def delete(nil, _table), do: :ok
 
-  def delete(_struct, _table), do: {:error, :bad_schema}
+  def delete(_struct, _table), do: {:error, :wrong_table}
 
   @doc """
   Delete every record in `table`, leaving the table itself in place.
 
-  Returns `:ok`. This is not transactional with respect to concurrent writes: a
-  record written while the clear is in flight may survive it.
+  Returns `:ok`, or `{:error, {:storage_error, reason}}` when the backend fails. This
+  is not transactional with respect to concurrent writes: a record written while the
+  clear is in flight may survive it.
   """
-  @spec delete_all(atom()) :: :ok | {:error, any()}
-  def delete_all(table), do: adapter(table).delete_all(table)
+  @spec delete_all(atom()) :: :ok | {:error, ActiveMemory.storage_error()}
+  def delete_all(table), do: table |> adapter(table).delete_all() |> public_result()
 
   @doc """
   Delete every record in `table` whose `expires_at` is at or before `now`
@@ -180,6 +191,9 @@ defmodule ActiveMemory.Operations do
   against every record's fields. It is a convenience over `select/3`, not a cheap
   existence check. Accepts `sweep: true` to reclaim expired records first; the answer
   itself is unaffected, since reads already ignore an expired record.
+
+  A boolean cannot carry an error, so a query naming a field the table lacks raises
+  `ArgumentError`, and a backend failure raises `ActiveMemory.StorageError`.
   """
   @spec exists?(map() | tuple(), atom(), keyword()) :: boolean()
   def exists?(query, table, opts \\ []) do
@@ -188,7 +202,7 @@ defmodule ActiveMemory.Operations do
     case select(query, table) do
       {:ok, []} -> false
       {:ok, [_record | _rest]} -> true
-      {:error, _message} -> false
+      {:error, reason} -> raise_read_error(table, reason)
     end
   end
 
@@ -199,7 +213,7 @@ defmodule ActiveMemory.Operations do
   `auto_generate_uuid: true`, an Ecto schema's declared key, or the first field
   declared. Returns `{:error, :not_found}` when there is no such record.
   """
-  @spec get(any(), atom()) :: {:ok, map()} | {:error, any()}
+  @spec get(any(), atom()) :: {:ok, map()} | {:error, :not_found | ActiveMemory.storage_error()}
   def get(key, table), do: one(%{table.__attributes__(:primary_key) => key}, table)
 
   @doc """
@@ -228,7 +242,7 @@ defmodule ActiveMemory.Operations do
   Raises `ActiveMemory.MultipleResultsError` when more than one record matches, as
   `c:Ecto.Repo.get_by/3` does.
   """
-  @spec get_by(map(), atom()) :: {:ok, map()} | {:error, any()}
+  @spec get_by(map(), atom()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
   def get_by(query, table) when is_map(query), do: one(query, table)
 
   @doc """
@@ -252,7 +266,7 @@ defmodule ActiveMemory.Operations do
   record, mirroring `c:Ecto.Repo.one/2`. Use `select/3` when many records are
   expected.
   """
-  @spec one(map() | tuple(), atom()) :: {:ok, map()} | {:error, any()}
+  @spec one(map() | tuple(), atom()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
   def one(query, table) do
     case adapter(table).one(query, table) do
       {:ok, %{} = record} ->
@@ -261,8 +275,8 @@ defmodule ActiveMemory.Operations do
       {:error, :more_than_one_result} ->
         raise MultipleResultsError, table: table, query: query
 
-      {:error, message} ->
-        {:error, message}
+      {:error, reason} ->
+        {:error, public_reason(reason)}
     end
   end
 
@@ -284,14 +298,15 @@ defmodule ActiveMemory.Operations do
 
   Reads and writes match a record in full, so a struct held across a change can go
   stale. `reload/2` gets the current copy. Returns `{:error, :not_found}` when the
-  record is gone.
+  record is gone, and `{:error, :wrong_table}` when `struct` is not one of `table`'s.
   """
-  @spec reload(map(), atom()) :: {:ok, map()} | {:error, any()}
+  @spec reload(map(), atom()) ::
+          {:ok, map()} | {:error, :not_found | :wrong_table | ActiveMemory.storage_error()}
   def reload(%{__struct__: table} = struct, table) do
     get(Map.get(struct, table.__attributes__(:primary_key)), table)
   end
 
-  def reload(_struct, _table), do: {:error, :bad_schema}
+  def reload(_struct, _table), do: {:error, :wrong_table}
 
   @doc """
   Like `reload/2` but raises `ActiveMemory.NotFoundError` when the record is gone,
@@ -304,7 +319,7 @@ defmodule ActiveMemory.Operations do
 
   def reload!(struct, table) do
     raise ArgumentError,
-          "expected a #{inspect(table)} struct, got: #{ActiveMemory.Redact.record_shape(struct)}"
+          "expected a #{inspect(table)} struct, got: #{Redact.record_shape(struct)}"
   end
 
   @doc """
@@ -367,9 +382,11 @@ defmodule ActiveMemory.Operations do
   Get all records matching an attributes map or a `match` query, optionally ordered
   and paged. See `order/2` for the options.
 
-  Returns `{:error, :bad_select_query}` for any other query shape.
+  Returns `{:error, :invalid_query}` for a query naming a field the table lacks or of
+  any other shape, and `{:error, {:storage_error, reason}}` when the backend fails.
   """
-  @spec select(map() | tuple(), atom(), keyword()) :: {:ok, list(map())} | {:error, any()}
+  @spec select(map() | tuple(), atom(), keyword()) ::
+          {:ok, list(map())} | {:error, :invalid_query | ActiveMemory.storage_error()}
   def select(query, table, opts \\ [])
 
   def select(query, table, opts) when is_map(query) do
@@ -380,7 +397,7 @@ defmodule ActiveMemory.Operations do
     filter_select(adapter(table).select(query, table), table, opts)
   end
 
-  def select(_query, _table, _opts), do: {:error, :bad_select_query}
+  def select(_query, _table, _opts), do: {:error, :invalid_query}
 
   @doc """
   Sort and page a list of records.
@@ -407,7 +424,7 @@ defmodule ActiveMemory.Operations do
   Get one record matching the query, delete it, and return it. An expired record
   is treated as `{:error, :not_found}`.
   """
-  @spec withdraw(map() | tuple(), atom()) :: {:ok, map()} | {:error, any()}
+  @spec withdraw(map() | tuple(), atom()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
   def withdraw(query, table) do
     case adapter(table).withdraw(query, table) do
       {:ok, %{} = record} ->
@@ -419,8 +436,8 @@ defmodule ActiveMemory.Operations do
       {:error, :more_than_one_result} ->
         raise MultipleResultsError, table: table, query: query
 
-      other ->
-        other
+      {:error, reason} ->
+        {:error, public_reason(reason)}
     end
   end
 
@@ -435,11 +452,12 @@ defmodule ActiveMemory.Operations do
   Any field the table declares as autogenerated and which is still `nil` is
   populated: a `uuid` attribute, or an Ecto schema's autogenerated primary key and
   `timestamps()`. When the table has a `ttl` the record's `expires_at` is stamped
-  from the current time. Returns `{:error, :bad_schema}` when the struct does not
-  match `table`.
+  from the current time. Returns `{:error, :wrong_table}` when the struct does not
+  match `table`, and `{:error, {:storage_error, reason}}` when the backend fails.
   """
   @spec write(map() | Ecto.Changeset.t(), atom()) ::
-          {:ok, map()} | {:error, Ecto.Changeset.t() | any()}
+          {:ok, map()}
+          | {:error, Ecto.Changeset.t() | :wrong_table | ActiveMemory.storage_error()}
   def write(%Ecto.Changeset{} = changeset, table) do
     case Ecto.Changeset.apply_action(changeset, :insert) do
       {:ok, struct} -> write(struct, table)
@@ -453,21 +471,32 @@ defmodule ActiveMemory.Operations do
       |> put_expiry(table)
       |> put_autogenerated(table)
 
-    adapter(table).write(struct, table)
+    struct |> adapter(table).write(table) |> public_result()
   end
 
-  def write(_struct, _table), do: {:error, :bad_schema}
+  def write(_struct, _table), do: {:error, :wrong_table}
 
   defp adapter(table), do: table.__attributes__(:adapter)
 
-  # A bang read that fails for a reason other than :not_found: a query naming a
-  # field the table lacks, or a backend failure. Raised rather than matched so the
-  # caller sees the reason instead of a CaseClauseError. Only the reason's shape is
-  # shown: a backend's error term can carry a record or a query value.
-  defp raise_read_error(table, reason) do
-    raise ArgumentError,
-          "could not read #{inspect(table)}: #{ActiveMemory.Redact.message_shape(reason)}"
+  # A read that cannot return a tagged tuple (a bang read, exists?) and fails for a
+  # reason other than :not_found. A backend failure is a StorageError; anything else
+  # left (:invalid_query) is a bad argument.
+  defp raise_read_error(table, {:storage_error, reason}) do
+    raise StorageError, table: table, reason: reason
   end
+
+  defp raise_read_error(table, reason) do
+    raise ArgumentError, "could not read #{inspect(table)}: #{Redact.message_shape(reason)}"
+  end
+
+  # The adapters' own error terms stop here: a caller only ever sees the reasons
+  # documented in ActiveMemory.
+  defp public_reason(:not_found), do: :not_found
+  defp public_reason(:query_schema_mismatch), do: :invalid_query
+  defp public_reason(reason), do: {:storage_error, reason}
+
+  defp public_result({:error, reason}), do: {:error, public_reason(reason)}
+  defp public_result(result), do: result
 
   defp expired?(record, table) do
     case table.__attributes__(:ttl) do
@@ -548,7 +577,7 @@ defmodule ActiveMemory.Operations do
   defp filter_select({:ok, records}, table, opts),
     do: {:ok, records |> reject_expired(table) |> arrange(opts)}
 
-  defp filter_select({:error, _message} = error, _table, _opts), do: error
+  defp filter_select({:error, reason}, _table, _opts), do: {:error, public_reason(reason)}
 
   defp maybe_sweep(table, opts) do
     case Keyword.get(opts, :sweep, false) do

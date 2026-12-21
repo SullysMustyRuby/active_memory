@@ -101,7 +101,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
         name: "smegol"
       }
 
-      assert PeopleStore.delete(dog) == {:error, :bad_schema}
+      assert PeopleStore.delete(dog) == {:error, :wrong_table}
     end
   end
 
@@ -150,7 +150,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                PeopleStore.one(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -235,7 +235,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                PeopleStore.select(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -351,7 +351,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
     end
 
     test "returns error when bad keys are in the query" do
-      assert {:error, :query_schema_mismatch} ==
+      assert {:error, :invalid_query} ==
                PeopleStore.withdraw(%{shoe_size: "13", lipstick: "pink"})
     end
 
@@ -467,7 +467,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
     test "returns error for a record with no schema" do
       record = %{email: "test@here.com", first: "erin", last: "boeger", hair_color: "bald"}
 
-      assert {:error, :bad_schema} == PeopleStore.write(record)
+      assert {:error, :wrong_table} == PeopleStore.write(record)
     end
 
     test "returns error for a record with a different schema" do
@@ -478,7 +478,7 @@ defmodule ActiveMemory.Adapters.MneisaTest do
         name: "smegol"
       }
 
-      assert {:error, :bad_schema} == PeopleStore.write(dog)
+      assert {:error, :wrong_table} == PeopleStore.write(dog)
     end
   end
 

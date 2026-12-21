@@ -15,11 +15,15 @@ defmodule ActiveMemory.Adapters.Mnesia do
   @doc """
   Return all structs stored in a table.
   """
-  @spec all(atom()) :: list(map())
+  @spec all(atom()) :: list(map()) | {:error, any()}
   def all(table) do
     name = Sandbox.resolve(table)
 
-    case match_object(name, :mnesia.table_info(name, :wild_pattern)) do
+    # The pattern is read inside the transaction, so a table that does not exist
+    # aborts it rather than exiting the caller.
+    read_all = fn -> :mnesia.match_object(name, :mnesia.table_info(name, :wild_pattern), :read) end
+
+    case :mnesia.transaction(read_all) do
       {:atomic, []} -> []
       {:atomic, records} -> Enum.into(records, [], &to_struct(&1, table))
       {:aborted, message} -> {:error, message}
@@ -29,8 +33,14 @@ defmodule ActiveMemory.Adapters.Mnesia do
   @doc """
   Count the records stored in a table without reading them.
   """
-  @spec count(atom()) :: non_neg_integer()
-  def count(table), do: table |> Sandbox.resolve() |> :mnesia.table_info(:size)
+  # table_info/2 exits for a table that does not exist; that becomes the same
+  # {:error, reason} the other reads return.
+  @spec count(atom()) :: non_neg_integer() | {:error, any()}
+  def count(table) do
+    table |> Sandbox.resolve() |> :mnesia.table_info(:size)
+  catch
+    :exit, {:aborted, reason} -> {:error, reason}
+  end
 
   @doc """
   Create the table in Mnesia, or recover it if it already exists, from its

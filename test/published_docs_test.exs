@@ -12,6 +12,7 @@ defmodule ActiveMemory.PublishedDocsTest do
     ActiveMemory.Query,
     ActiveMemory.Sandbox,
     ActiveMemory.Sandbox.NoCheckoutError,
+    ActiveMemory.StorageError,
     ActiveMemory.Store,
     ActiveMemory.Table,
     Mix.Tasks.ActiveMemory.Candidates

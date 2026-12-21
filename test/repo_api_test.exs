@@ -41,6 +41,7 @@ defmodule ActiveMemory.RepoApiTest do
   alias ActiveMemory.MultipleResultsError
   alias ActiveMemory.NotFoundError
   alias ActiveMemory.Operations
+  alias ActiveMemory.StorageError
   alias Test.Support.Api.CompositeKey
   alias Test.Support.Api.Listing
   alias Test.Support.Api.MisplacedKey
@@ -162,7 +163,9 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "is false for a query the schema does not have" do
-      refute PlanetStore.exists?(%{nonsense: true})
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
+        PlanetStore.exists?(%{nonsense: true})
+      end
     end
   end
 
@@ -223,7 +226,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "get_by!/1 raises ArgumentError naming the reason for a field the table lacks" do
-      assert_raise ArgumentError, ~r/could not read .*Planet: :query_schema_mismatch/, fn ->
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
         PlanetStore.get_by!(%{nonsense: true})
       end
     end
@@ -253,7 +256,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "raises ArgumentError naming the reason for a field the table lacks" do
-      assert_raise ArgumentError, ~r/could not read .*Planet: :query_schema_mismatch/, fn ->
+      assert_raise ArgumentError, ~r/could not read .*Planet: :invalid_query/, fn ->
         PlanetStore.one!(%{nonsense: true})
       end
     end
@@ -290,7 +293,7 @@ defmodule ActiveMemory.RepoApiTest do
     end
 
     test "returns bad_schema for a struct from another table" do
-      assert PlanetStore.reload(%Comet{name: "Halley"}) == {:error, :bad_schema}
+      assert PlanetStore.reload(%Comet{name: "Halley"}) == {:error, :wrong_table}
     end
   end
 
@@ -381,6 +384,16 @@ defmodule ActiveMemory.RepoApiTest do
     end
   end
 
+  describe "the ets adapter" do
+    test "a table that no longer exists is a storage error, as on Mnesia" do
+      :ok = start_store(PlanetStore, Planet)
+      ProcessHelper.stop(PlanetStore)
+      true = :ets.delete(Planet)
+
+      assert_storage_failures(PlanetStore, %Planet{name: "Mars"}, %{name: "Mars"})
+    end
+  end
+
   describe "the mnesia adapter" do
     setup do
       ProcessHelper.stop(MoonStore)
@@ -405,18 +418,45 @@ defmodule ActiveMemory.RepoApiTest do
       assert MoonStore.all(order_by: :name) |> Enum.map(& &1.name) == ["Io", "Luna"]
     end
 
-    test "a read of a table that no longer exists returns an error, and get!/1 raises naming it" do
+    test "a table that no longer exists is a storage error" do
       ProcessHelper.stop(MoonStore)
       {:atomic, :ok} = :mnesia.delete_table(Moon)
 
-      assert {:error, reason} = MoonStore.get("Luna")
-      assert :no_exists == elem(reason, 0)
-      assert {:error, reason} = MoonStore.select(%{planet: "Earth"})
-      assert :no_exists == elem(reason, 0)
+      assert_storage_failures(MoonStore, %Moon{name: "Luna", planet: "Earth"}, %{planet: "Earth"})
+    end
+  end
 
-      assert_raise ArgumentError, ~r/could not read .*Moon: \{:no_exists, _\}$/, fn ->
-        MoonStore.get!("Luna")
-      end
+  # Every public function on a table that does not exist: the tagged-tuple ones return
+  # {:storage_error, {:no_exists, _}}, the rest raise StorageError naming the table
+  # and the reason's shape only.
+  defp assert_storage_failures(store, record, query) do
+    table = record.__struct__
+    key = Map.get(record, table.__attributes__(:primary_key))
+
+    for result <- [
+          store.get(key),
+          store.get_by(query),
+          store.one(query),
+          store.select(query),
+          store.withdraw(query),
+          store.write(record),
+          store.delete(record),
+          store.delete_all()
+        ] do
+      assert {:error, {:storage_error, reason}} = result
+      assert :no_exists == elem(reason, 0)
+    end
+
+    for call <- [
+          fn -> store.all() end,
+          fn -> store.count() end,
+          fn -> store.exists?(query) end,
+          fn -> store.get!(key) end,
+          fn -> store.one!(query) end
+        ] do
+      error = assert_raise StorageError, call
+      assert error.message =~ ~r/storage failure in .*#{inspect(table)}: \{:no_exists, _\}$/
+      assert :no_exists == elem(error.reason, 0)
     end
   end
 end

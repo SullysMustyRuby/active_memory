@@ -269,8 +269,8 @@ defmodule ActiveMemory.ActiveRepoTest do
       end
     end
 
-    test "returns :query_schema_mismatch for unknown keys" do
-      assert MultiRepo.one(Widget, %{not_a_field: "x"}) == {:error, :query_schema_mismatch}
+    test "returns :invalid_query for unknown keys" do
+      assert MultiRepo.one(Widget, %{not_a_field: "x"}) == {:error, :invalid_query}
     end
   end
 
@@ -295,8 +295,8 @@ defmodule ActiveMemory.ActiveRepoTest do
       assert MultiRepo.select(Widget, %{color: "none"}) == {:ok, []}
     end
 
-    test "returns :bad_select_query for an invalid query" do
-      assert MultiRepo.select(Widget, "not a query") == {:error, :bad_select_query}
+    test "returns :invalid_query for an invalid query" do
+      assert MultiRepo.select(Widget, "not a query") == {:error, :invalid_query}
     end
   end
 
@@ -340,24 +340,41 @@ defmodule ActiveMemory.ActiveRepoTest do
   end
 
   describe "unknown tables" do
-    test "reads and deletes on an undeclared table return :unknown_table" do
-      assert MultiRepo.all(NotManaged) == {:error, :unknown_table}
-      assert MultiRepo.one(NotManaged, %{}) == {:error, :unknown_table}
-      assert MultiRepo.select(NotManaged, %{}) == {:error, :unknown_table}
-      assert MultiRepo.withdraw(NotManaged, %{}) == {:error, :unknown_table}
-      assert MultiRepo.delete_all(NotManaged) == {:error, :unknown_table}
+    test "every function raises ArgumentError for an undeclared table, naming the repo" do
+      for call <- [
+            fn -> MultiRepo.all(NotManaged) end,
+            fn -> MultiRepo.count(NotManaged) end,
+            fn -> MultiRepo.delete_all(NotManaged) end,
+            fn -> MultiRepo.exists?(NotManaged, %{}) end,
+            fn -> MultiRepo.get(NotManaged, "key") end,
+            fn -> MultiRepo.get!(NotManaged, "key") end,
+            fn -> MultiRepo.get_by(NotManaged, %{}) end,
+            fn -> MultiRepo.get_by!(NotManaged, %{}) end,
+            fn -> MultiRepo.one(NotManaged, %{}) end,
+            fn -> MultiRepo.one!(NotManaged, %{}) end,
+            fn -> MultiRepo.select(NotManaged, %{}) end,
+            fn -> MultiRepo.withdraw(NotManaged, %{}) end
+          ] do
+        assert_raise ArgumentError, ~r/NotManaged is not a table of Test.Support.Multi.Repo/, call
+      end
     end
 
-    test "writing a struct whose module is not managed returns :unknown_table" do
-      assert MultiRepo.write(%{__struct__: NotManaged, name: "x"}) == {:error, :unknown_table}
+    test "every function given a struct of an undeclared table raises, without its fields" do
+      struct = %{__struct__: NotManaged, name: "s3cret"}
+
+      for call <- [
+            fn -> MultiRepo.write(struct) end,
+            fn -> MultiRepo.delete(struct) end,
+            fn -> MultiRepo.reload(struct) end,
+            fn -> MultiRepo.reload!(struct) end
+          ] do
+        error = assert_raise ArgumentError, ~r/got: %.*NotManaged\{\}/, call
+        refute error.message =~ "s3cret"
+      end
     end
 
-    test "writing a non-struct map returns :unknown_table" do
-      assert MultiRepo.write(%{name: "x"}) == {:error, :unknown_table}
-    end
-
-    test "deleting a struct whose module is not managed returns :unknown_table" do
-      assert MultiRepo.delete(%{__struct__: NotManaged, name: "x"}) == {:error, :unknown_table}
+    test "writing a non-struct map raises ArgumentError" do
+      assert_raise ArgumentError, ~r/got: a map/, fn -> MultiRepo.write(%{name: "x"}) end
     end
   end
 
@@ -375,8 +392,8 @@ defmodule ActiveMemory.ActiveRepoTest do
       assert MultiRepo.all(Gadget) == []
     end
 
-    test "an undeclared table returns :unknown_table" do
-      assert MultiRepo.reload_seeds(NotManaged) == {:error, :unknown_table}
+    test "an undeclared table raises ArgumentError" do
+      assert_raise ArgumentError, ~r/is not a table of/, fn -> MultiRepo.reload_seeds(NotManaged) end
     end
   end
 

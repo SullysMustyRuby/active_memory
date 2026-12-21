@@ -1,9 +1,11 @@
 defmodule ActiveMemory.Adapters.Adapter do
   @moduledoc false
+  # The contract each storage backend implements. An adapter returns its own error
+  # terms; ActiveMemory.Operations translates them into the public reasons.
 
-  @callback all(atom()) :: list(map())
+  @callback all(atom()) :: list(map()) | {:error, any()}
 
-  @callback count(atom()) :: non_neg_integer()
+  @callback count(atom()) :: non_neg_integer() | {:error, any()}
 
   @callback create_table(atom()) :: {:ok, :created | :recovered} | {:error, any()}
 

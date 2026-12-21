@@ -102,8 +102,29 @@ defmodule ActiveMemory do
   A table's module name is its ETS/Mnesia table name, so isolation comes down to
   whether tests share a table. A test module that defines its own table and store
   runs `async: true` alongside every other test module with no configuration. Test
-  modules that share your application's store need `async: false`, since they write
-  to the same global table. See [Testing](readme.html#testing) for both patterns.
+  modules that share your application's store use `ActiveMemory.Sandbox`, which
+  gives each test its own copy of the table, to run `async: true` too. See
+  [Testing](readme.html#testing) for both patterns.
+
+  ## Errors
+
+  Functions that can fail return `{:error, reason}`, and `reason` is one of:
+
+    - `:not_found`: no record matches (`get`, `get_by`, `one`, `reload`, `withdraw`).
+    - `:invalid_query`: the query names a field the table lacks, or is neither an
+      attributes map nor a `match/1` query.
+    - `:wrong_table`: the struct belongs to another table (`write`, `delete`,
+      `reload` on a `Store`).
+    - `{:storage_error, term}`: ETS or Mnesia failed, for example a table that does not
+      exist or a Mnesia transaction that aborted. `term` is the backend's own error.
+    - An `Ecto.Changeset`, from `write` with an invalid changeset.
+
+  Functions that return a plain value raise instead: `ActiveMemory.NotFoundError`
+  when nothing matches (the bang reads), `ActiveMemory.StorageError` for a storage
+  failure (`all`, `count`, `exists?` and the bang reads), and `ArgumentError` for an
+  invalid query, a struct of another table, or a table an `ActiveRepo` does not hold.
+  An unselective `one`, `get_by` or `withdraw` raises
+  `ActiveMemory.MultipleResultsError`, as Ecto does.
 
   ## When to reach for it
 
@@ -121,4 +142,10 @@ defmodule ActiveMemory do
   Running across several nodes means a replicated Mnesia table, which makes network
   partitions a concern — see the `majority` option in `ActiveMemory.Table`.
   """
+
+  @typedoc "A failure of ETS or Mnesia, carrying the backend's own error term."
+  @type storage_error :: {:storage_error, term()}
+
+  @typedoc "Why a read of one record failed."
+  @type read_error :: :not_found | :invalid_query | storage_error()
 end

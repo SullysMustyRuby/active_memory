@@ -50,12 +50,12 @@ defmodule ActiveMemory.ActiveRepo do
     - `ActiveRepo.write/1` Write a record into its table, from a struct or an `Ecto.Changeset`. An invalid changeset is returned as `{:error, changeset}` with its `action` set to `:insert`, exactly like `c:Ecto.Repo.insert/2`
 
   A bang function (`get!`, `get_by!`, `one!`, `reload!`) raises
-  `ActiveMemory.NotFoundError` when nothing matches, and `ArgumentError`, naming the
-  reason, for any other error: a query naming a field the table lacks, a struct of
-  another table, or a storage failure.
+  `ActiveMemory.NotFoundError` when nothing matches, `ActiveMemory.StorageError` when
+  the backend fails, and `ArgumentError` for a query naming a field the table lacks.
 
-  An operation for a struct or table that is not part of the `ActiveRepo` returns
-  `{:error, :unknown_table}`.
+  An operation for a struct or table that is not part of the `ActiveRepo` raises
+  `ArgumentError`: it is a programming mistake, not an outcome to branch on. Other
+  errors are the reasons listed in `ActiveMemory`, under Errors.
 
   ## Reading, counting, ordering
   These behave exactly as they do on a `ActiveMemory.Store`, which documents them in
@@ -122,6 +122,22 @@ defmodule ActiveMemory.ActiveRepo do
   @default_sweep_interval :timer.seconds(60)
 
   @doc false
+  # Called by a repo's generated functions for a table, or a struct of a table, the
+  # repo does not hold: a programming mistake, so it raises rather than returning an
+  # error to branch on. A struct is shown by its module only.
+  @spec __unknown_table__!(module(), [module()], term()) :: no_return()
+  def __unknown_table__!(repo, tables, table) when is_atom(table) do
+    raise ArgumentError,
+          "#{inspect(table)} is not a table of #{inspect(repo)}, which holds #{inspect(tables)}"
+  end
+
+  def __unknown_table__!(repo, tables, struct) do
+    raise ArgumentError,
+          "expected a struct of a table of #{inspect(repo)}, which holds #{inspect(tables)}, " <>
+            "got: #{ActiveMemory.Redact.record_shape(struct)}"
+  end
+
+  @doc false
   defmacro __before_compile__(_env) do
     # The catch-all must compile after any handle_info clauses the using module
     # defines. Injected at the `use` site it would sit above them and swallow
@@ -180,103 +196,115 @@ defmodule ActiveMemory.ActiveRepo do
         end
       end
 
-      @spec all(atom(), keyword()) :: list(map()) | {:error, :unknown_table}
+      @spec all(atom(), keyword()) :: list(map())
       def all(table, opts \\ [])
 
       def all(table, opts) when table in @tables, do: Operations.all(table, opts)
 
-      def all(_table, _opts), do: {:error, :unknown_table}
+      def all(table, _opts), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
-      @spec count(atom(), keyword()) :: non_neg_integer() | {:error, :unknown_table}
+      @spec count(atom(), keyword()) :: non_neg_integer()
       def count(table, opts \\ [])
 
       def count(table, opts) when table in @tables, do: Operations.count(table, opts)
 
-      def count(_table, _opts), do: {:error, :unknown_table}
+      def count(table, _opts), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
-      @spec delete(map()) :: :ok | {:error, any()}
+      @spec delete(map()) :: :ok | {:error, ActiveMemory.storage_error()}
       def delete(%{__struct__: table} = struct) when table in @tables do
         Operations.delete(struct, table)
       end
 
-      def delete(_struct), do: {:error, :unknown_table}
+      def delete(struct), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, struct)
 
-      @spec delete_all(atom()) :: :ok | {:error, any()}
+      @spec delete_all(atom()) :: :ok | {:error, ActiveMemory.storage_error()}
       def delete_all(table) when table in @tables, do: Operations.delete_all(table)
 
-      def delete_all(_table), do: {:error, :unknown_table}
+      def delete_all(table), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
-      @spec exists?(atom(), map() | tuple(), keyword()) :: boolean() | {:error, :unknown_table}
+      @spec exists?(atom(), map() | tuple(), keyword()) :: boolean()
       def exists?(table, query, opts \\ [])
 
       def exists?(table, query, opts) when table in @tables,
         do: Operations.exists?(query, table, opts)
 
-      def exists?(_table, _query, _opts), do: {:error, :unknown_table}
+      def exists?(table, _query, _opts), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
-      @spec get(atom(), any()) :: {:ok, map()} | {:error, any()}
+      @spec get(atom(), any()) ::
+              {:ok, map()} | {:error, :not_found | ActiveMemory.storage_error()}
       def get(table, key) when table in @tables, do: Operations.get(key, table)
 
-      def get(_table, _key), do: {:error, :unknown_table}
+      def get(table, _key), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
       @spec get!(atom(), any()) :: map()
       def get!(table, key) when table in @tables, do: Operations.get!(key, table)
 
-      @spec get_by(atom(), map()) :: {:ok, map()} | {:error, any()}
+      def get!(table, _key), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
+
+      @spec get_by(atom(), map()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
       def get_by(table, query) when table in @tables, do: Operations.get_by(query, table)
 
-      def get_by(_table, _query), do: {:error, :unknown_table}
+      def get_by(table, _query), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
       @spec get_by!(atom(), map()) :: map()
       def get_by!(table, query) when table in @tables, do: Operations.get_by!(query, table)
 
-      @spec one(atom(), map() | tuple()) :: {:ok, map()} | {:error, any()}
+      def get_by!(table, _query), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
+
+      @spec one(atom(), map() | tuple()) :: {:ok, map()} | {:error, ActiveMemory.read_error()}
       def one(table, query) when table in @tables, do: Operations.one(query, table)
 
-      def one(_table, _query), do: {:error, :unknown_table}
+      def one(table, _query), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
       @spec one!(atom(), map() | tuple()) :: map()
       def one!(table, query) when table in @tables, do: Operations.one!(query, table)
 
-      @spec reload(map()) :: {:ok, map()} | {:error, any()}
+      def one!(table, _query), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
+
+      @spec reload(map()) ::
+              {:ok, map()} | {:error, :not_found | ActiveMemory.storage_error()}
       def reload(%{__struct__: table} = struct) when table in @tables do
         Operations.reload(struct, table)
       end
 
-      def reload(_struct), do: {:error, :unknown_table}
+      def reload(struct), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, struct)
 
       @spec reload!(map()) :: map()
       def reload!(%{__struct__: table} = struct) when table in @tables do
         Operations.reload!(struct, table)
       end
 
+      def reload!(struct), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, struct)
+
       @spec reload_seeds(atom()) :: {:ok, :seed_success} | {:error, any()}
       def reload_seeds(table) when table in @tables do
         GenServer.call(__MODULE__, {:reload_seeds, table})
       end
 
-      def reload_seeds(_table), do: {:error, :unknown_table}
+      def reload_seeds(table), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
-      @spec select(atom(), map() | tuple(), keyword()) :: {:ok, list(map())} | {:error, any()}
+      @spec select(atom(), map() | tuple(), keyword()) ::
+              {:ok, list(map())} | {:error, :invalid_query | ActiveMemory.storage_error()}
       def select(table, query, opts \\ [])
 
       def select(table, query, opts) when table in @tables,
         do: Operations.select(query, table, opts)
 
-      def select(_table, _query, _opts), do: {:error, :unknown_table}
+      def select(table, _query, _opts), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
       @spec state() :: any()
       def state do
         GenServer.call(__MODULE__, :state)
       end
 
-      @spec withdraw(atom(), map() | tuple()) :: {:ok, map()} | {:error, any()}
+      @spec withdraw(atom(), map() | tuple()) ::
+              {:ok, map()} | {:error, ActiveMemory.read_error()}
       def withdraw(table, query) when table in @tables, do: Operations.withdraw(query, table)
 
-      def withdraw(_table, _query), do: {:error, :unknown_table}
+      def withdraw(table, _query), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, table)
 
       @spec write(map() | Ecto.Changeset.t()) ::
-              {:ok, map()} | {:error, Ecto.Changeset.t() | any()}
+              {:ok, map()} | {:error, Ecto.Changeset.t() | ActiveMemory.storage_error()}
       def write(%Ecto.Changeset{data: %{__struct__: table}} = changeset)
           when table in @tables do
         Operations.write(changeset, table)
@@ -286,7 +314,7 @@ defmodule ActiveMemory.ActiveRepo do
         Operations.write(struct, table)
       end
 
-      def write(_struct), do: {:error, :unknown_table}
+      def write(struct), do: ActiveMemory.ActiveRepo.__unknown_table__!(__MODULE__, @tables, struct)
 
       @impl true
       def handle_call({:reload_seeds, table}, _from, state) do
