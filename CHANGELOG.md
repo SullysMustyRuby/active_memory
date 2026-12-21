@@ -76,9 +76,9 @@ bump may carry a behavior change, and those are called out below.
   token to the crash log. Their messages now name the query's fields
   (`fields [:token]`). The exception's `:query` field still holds the query as
   given, so code that logs or serializes the exception struct handles it as it
-  would the query. `ActiveMemory.StorageError` and the `ArgumentError`s from the bang
-  reads and an `ActiveRepo` show a struct's module and an error's tag, and the
-  sandbox server's unexpected-message log shows the message's tag only.
+  would the query. `ActiveMemory.StorageError`, and the `ArgumentError`s raised by
+  the bang reads and by an `ActiveRepo`, show only a struct's module and an error's
+  tag. The sandbox server's unexpected-message log shows only the message's tag.
 
 ### Fixed
 
@@ -86,6 +86,9 @@ bump may carry a behavior change, and those are called out below.
   example, the table does not exist) returns `{:error, {:storage_error, reason}}`
   instead of raising `WithClauseError`, and Mnesia `all/1` on a table that does not
   exist raises `ActiveMemory.StorageError` instead of exiting the caller.
+- **The TTL sweep raises `ActiveMemory.StorageError`** when it cannot read its table
+  or delete an expired record, instead of raising `Protocol.UndefinedError` or
+  ignoring the failed delete.
 - **The `ActiveMemory.Table` docs no longer say a Mnesia index speeds up reads.**
   ActiveMemory's reads do not use indexes yet.
 

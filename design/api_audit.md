@@ -142,7 +142,13 @@ These are wrong today, whatever is decided above.
   Mnesia gaps are closed with it: `all/1` read the table's pattern outside its transaction, so a
   missing table exited the caller; and `count/1` used `table_info(name, :size)`, which answers `0`
   for a table Mnesia does not know, so a missing table counted as empty. `count/1` now asks for
-  `:arity` first, which aborts for a missing table.
+  `:arity` first, which aborts for a missing table. A table deleted by another process between
+  those two calls still counts as 0; deleting a table under a running store is not a supported
+  lifecycle, so this is documented rather than closed.
+- **H. The TTL sweep raises `StorageError`** when it cannot read the table or delete an expired
+  record. It piped `all/1`'s result into `Enum.each/2`, so an error tuple raised
+  `Protocol.UndefinedError`, and it ignored each delete's result. Raised in the external review
+  of PR #35.
 - **Kept:** `reload_seeds` returns whatever error the seed file's evaluation gives, since a seed
   file is the application's own code; `create_table/1`'s errors stay internal, surfacing as a
   store that fails to start.

@@ -171,17 +171,17 @@ defmodule ActiveMemory.Operations do
   Delete every record in `table` whose `expires_at` is at or before `now`
   (milliseconds). Used by the `Store`/`ActiveRepo` sweep to reclaim memory; reads
   already hide expired records, so this is only about freeing them.
+
+  Raises `ActiveMemory.StorageError` when the table cannot be read or a record cannot
+  be deleted, so `count/2` and `exists?/3` with `sweep: true` fail as they would
+  without it, and a scheduled sweep's failure shows in the store's crash report.
   """
   @spec delete_expired(atom(), integer()) :: :ok
   def delete_expired(table, now) do
-    table
-    |> adapter(table).all()
-    |> Enum.each(fn record ->
-      case expired_at?(record, now) do
-        true -> adapter(table).delete(record, table)
-        false -> :ok
-      end
-    end)
+    case adapter(table).all(table) do
+      records when is_list(records) -> Enum.each(records, &delete_if_expired(&1, table, now))
+      {:error, reason} -> raise StorageError, table: table, reason: reason
+    end
   end
 
   @doc """
@@ -491,6 +491,17 @@ defmodule ActiveMemory.Operations do
 
   # The adapters' own error terms stop here: a caller only ever sees the reasons
   # documented in ActiveMemory.
+  # A sweep that cannot delete an expired record raises rather than carrying on as if
+  # it had, so the failure is seen in the sweeping process's crash report.
+  defp delete_if_expired(record, table, now) do
+    with true <- expired_at?(record, now),
+         {:error, reason} <- adapter(table).delete(record, table) do
+      raise StorageError, table: table, reason: reason
+    else
+      _deleted_or_live -> :ok
+    end
+  end
+
   defp public_reason(:not_found), do: :not_found
   defp public_reason(:query_schema_mismatch), do: :invalid_query
   defp public_reason(reason), do: {:storage_error, reason}

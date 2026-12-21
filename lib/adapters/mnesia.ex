@@ -38,6 +38,8 @@ defmodule ActiveMemory.Adapters.Mnesia do
   # table_info(name, :size) answers 0 for a table Mnesia does not know, rather than
   # aborting, so a missing table would count as empty. :arity aborts for it, so it
   # is asked first; the exit becomes the {:error, reason} the other reads return.
+  # A table deleted by another process between the two calls still counts as 0:
+  # the two reads are not one operation.
   @spec count(atom()) :: non_neg_integer() | {:error, any()}
   def count(table) do
     name = Sandbox.resolve(table)

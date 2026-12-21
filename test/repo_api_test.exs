@@ -51,6 +51,18 @@ defmodule Test.Support.Api.NeverCreatedEtsStore do
   use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedEts
 end
 
+defmodule Test.Support.Api.NeverCreatedTtl do
+  use ActiveMemory.Table, type: :ets, ttl: 1_000
+
+  attributes do
+    field(:name)
+  end
+end
+
+defmodule Test.Support.Api.NeverCreatedTtlStore do
+  use ActiveMemory.Store, table: Test.Support.Api.NeverCreatedTtl
+end
+
 defmodule Test.Support.Api.NeverCreatedMnesia do
   use ActiveMemory.Table, type: :mnesia
 
@@ -77,6 +89,7 @@ defmodule ActiveMemory.RepoApiTest do
   alias Test.Support.Api.NeverCreatedEtsStore
   alias Test.Support.Api.NeverCreatedMnesia
   alias Test.Support.Api.NeverCreatedMnesiaStore
+  alias Test.Support.Api.NeverCreatedTtlStore
   alias Test.Support.Api.MisplacedKey
   alias Test.Support.Comets.Comet
   alias Test.Support.Comets.Store, as: CometStore
@@ -422,6 +435,14 @@ defmodule ActiveMemory.RepoApiTest do
       record = %NeverCreatedEts{name: "Mars", planet: "Sol"}
 
       assert_storage_failures(NeverCreatedEtsStore, record, %{planet: "Sol"})
+    end
+
+    test "a sweep of a ttl table that does not exist is a storage error" do
+      assert_raise StorageError, ~r/storage failure in .*NeverCreatedTtl/, fn ->
+        NeverCreatedTtlStore.count(sweep: true)
+      end
+
+      assert_raise StorageError, fn -> NeverCreatedTtlStore.exists?(%{name: "x"}, sweep: true) end
     end
   end
 
