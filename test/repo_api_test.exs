@@ -433,28 +433,35 @@ defmodule ActiveMemory.RepoApiTest do
     table = record.__struct__
     key = Map.get(record, table.__attributes__(:primary_key))
 
-    for result <- [
-          store.get(key),
-          store.get_by(query),
-          store.one(query),
-          store.select(query),
-          store.withdraw(query),
-          store.write(record),
-          store.delete(record),
-          store.delete_all()
+    for {name, result} <- [
+          get: store.get(key),
+          get_by: store.get_by(query),
+          one: store.one(query),
+          select: store.select(query),
+          withdraw: store.withdraw(query),
+          write: store.write(record),
+          delete: store.delete(record),
+          delete_all: store.delete_all()
         ] do
-      assert {:error, {:storage_error, reason}} = result
+      assert {:error, {:storage_error, reason}} = result, "#{name} returned #{inspect(result)}"
       assert :no_exists == elem(reason, 0)
     end
 
-    for call <- [
-          fn -> store.all() end,
-          fn -> store.count() end,
-          fn -> store.exists?(query) end,
-          fn -> store.get!(key) end,
-          fn -> store.one!(query) end
+    for {name, call} <- [
+          all: fn -> store.all() end,
+          count: fn -> store.count() end,
+          exists?: fn -> store.exists?(query) end,
+          get!: fn -> store.get!(key) end,
+          one!: fn -> store.one!(query) end
         ] do
-      error = assert_raise StorageError, call
+      error =
+        try do
+          call.()
+          flunk("expected #{name} to raise StorageError, it returned")
+        rescue
+          error in StorageError -> error
+        end
+
       # Mnesia's count/1 reports {:no_exists, table, :size}; the others {:no_exists, table}.
       assert error.message =~ ~r/storage failure in .*#{inspect(table)}: \{:no_exists(, _)+\}$/
       assert :no_exists == elem(error.reason, 0)

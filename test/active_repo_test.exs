@@ -341,21 +341,27 @@ defmodule ActiveMemory.ActiveRepoTest do
 
   describe "unknown tables" do
     test "every function raises ArgumentError for an undeclared table, naming the repo" do
-      for call <- [
-            fn -> MultiRepo.all(NotManaged) end,
-            fn -> MultiRepo.count(NotManaged) end,
-            fn -> MultiRepo.delete_all(NotManaged) end,
-            fn -> MultiRepo.exists?(NotManaged, %{}) end,
-            fn -> MultiRepo.get(NotManaged, "key") end,
-            fn -> MultiRepo.get!(NotManaged, "key") end,
-            fn -> MultiRepo.get_by(NotManaged, %{}) end,
-            fn -> MultiRepo.get_by!(NotManaged, %{}) end,
-            fn -> MultiRepo.one(NotManaged, %{}) end,
-            fn -> MultiRepo.one!(NotManaged, %{}) end,
-            fn -> MultiRepo.select(NotManaged, %{}) end,
-            fn -> MultiRepo.withdraw(NotManaged, %{}) end
+      for {name, call} <- [
+            all: fn -> MultiRepo.all(NotManaged) end,
+            count: fn -> MultiRepo.count(NotManaged) end,
+            delete_all: fn -> MultiRepo.delete_all(NotManaged) end,
+            exists?: fn -> MultiRepo.exists?(NotManaged, %{}) end,
+            get: fn -> MultiRepo.get(NotManaged, "key") end,
+            get!: fn -> MultiRepo.get!(NotManaged, "key") end,
+            get_by: fn -> MultiRepo.get_by(NotManaged, %{}) end,
+            get_by!: fn -> MultiRepo.get_by!(NotManaged, %{}) end,
+            one: fn -> MultiRepo.one(NotManaged, %{}) end,
+            one!: fn -> MultiRepo.one!(NotManaged, %{}) end,
+            select: fn -> MultiRepo.select(NotManaged, %{}) end,
+            withdraw: fn -> MultiRepo.withdraw(NotManaged, %{}) end
           ] do
-        assert_raise ArgumentError, ~r/NotManaged is not a table of Test.Support.Multi.Repo/, call
+        try do
+          call.()
+          flunk("expected #{name} to raise ArgumentError, it returned")
+        rescue
+          error in ArgumentError ->
+            assert error.message =~ ~r/NotManaged is not a table of Test.Support.Multi.Repo/
+        end
       end
     end
 
