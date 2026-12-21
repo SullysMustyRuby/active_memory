@@ -35,11 +35,14 @@ defmodule ActiveMemory.Adapters.Mnesia do
   @doc """
   Count the records stored in a table without reading them.
   """
-  # table_info/2 exits for a table that does not exist; that becomes the same
-  # {:error, reason} the other reads return.
+  # table_info(name, :size) answers 0 for a table Mnesia does not know, rather than
+  # aborting, so a missing table would count as empty. :arity aborts for it, so it
+  # is asked first; the exit becomes the {:error, reason} the other reads return.
   @spec count(atom()) :: non_neg_integer() | {:error, any()}
   def count(table) do
-    table |> Sandbox.resolve() |> :mnesia.table_info(:size)
+    name = Sandbox.resolve(table)
+    _arity = :mnesia.table_info(name, :arity)
+    :mnesia.table_info(name, :size)
   catch
     :exit, {:aborted, reason} -> {:error, reason}
   end
