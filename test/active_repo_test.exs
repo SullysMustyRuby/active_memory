@@ -393,7 +393,9 @@ defmodule ActiveMemory.ActiveRepoTest do
     end
 
     test "an undeclared table raises ArgumentError" do
-      assert_raise ArgumentError, ~r/is not a table of/, fn -> MultiRepo.reload_seeds(NotManaged) end
+      assert_raise ArgumentError, ~r/is not a table of/, fn ->
+        MultiRepo.reload_seeds(NotManaged)
+      end
     end
   end
 

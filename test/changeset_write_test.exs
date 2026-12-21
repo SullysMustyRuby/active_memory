@@ -171,7 +171,9 @@ defmodule ActiveMemory.ChangesetWriteTest do
     test "a changeset on an unmanaged struct raises ArgumentError" do
       changeset = Changeset.cast({%{name: nil}, %{name: :string}}, %{"name" => "x"}, [:name])
 
-      assert_raise ArgumentError, ~r/got: %Ecto.Changeset\{\}/, fn -> MultiRepo.write(changeset) end
+      assert_raise ArgumentError, ~r/got: %Ecto.Changeset\{\}/, fn ->
+        MultiRepo.write(changeset)
+      end
     end
   end
 end

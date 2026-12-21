@@ -21,7 +21,9 @@ defmodule ActiveMemory.Adapters.Mnesia do
 
     # The pattern is read inside the transaction, so a table that does not exist
     # aborts it rather than exiting the caller.
-    read_all = fn -> :mnesia.match_object(name, :mnesia.table_info(name, :wild_pattern), :read) end
+    read_all = fn ->
+      :mnesia.match_object(name, :mnesia.table_info(name, :wild_pattern), :read)
+    end
 
     case :mnesia.transaction(read_all) do
       {:atomic, []} -> []
