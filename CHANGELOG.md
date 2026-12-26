@@ -15,7 +15,7 @@ bump may carry a behavior change, and those are called out below.
 ### Fixed
 
 - **The README's "Example ETS Store" created a Mnesia table.** It passed `type: :ets`
-  to the `Store`, which ignores it. The type belongs on the `Table`, and the example
+  to the `Store`, which ignored it. The type belongs on the `Table`, and the example
   now puts it there.
 - **An unknown option on `use ActiveMemory.Table`, `Store` or `ActiveRepo` raises
   `ArgumentError` at compile time.** It was silently ignored, so a table with `tll:`

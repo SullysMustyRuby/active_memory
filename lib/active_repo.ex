@@ -96,6 +96,10 @@ defmodule ActiveMemory.ActiveRepo do
     - `seed_file` a path to a seed file auto loaded when the table is first created
     - `before_init` methods (defined on the `ActiveRepo`) run during the table's setup
 
+  The `ActiveRepo` itself takes `tables`, `initial_state` and `sweep_interval`. Any other
+  option, there or on a table's entry, raises an `ArgumentError` when the `ActiveRepo`
+  compiles. Table options such as `type` and `ttl` go on the `ActiveMemory.Table`.
+
   ## Expiry (TTL)
   Any table whose `ActiveMemory.Table` declares a `ttl` expires its records
   automatically: reads never return an expired record, and the `ActiveRepo`

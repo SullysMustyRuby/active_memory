@@ -213,6 +213,11 @@ defmodule ActiveMemory.Store do
     initial_state: {:initial_state_method, ["arg1", "arg2", ...]}
   end
   ```
+
+  ## Unknown options
+  A `Store` takes `table`, `seed_file`, `before_init`, `initial_state` and
+  `sweep_interval`. Any other option raises an `ArgumentError` when the store
+  compiles. Table options such as `type` and `ttl` go on the `ActiveMemory.Table`.
   """
 
   @default_sweep_interval :timer.seconds(60)
