@@ -213,6 +213,11 @@ defmodule ActiveMemory.Store do
     initial_state: {:initial_state_method, ["arg1", "arg2", ...]}
   end
   ```
+
+  ## Unknown options
+  A `Store` takes `table`, `seed_file`, `before_init`, `initial_state` and
+  `sweep_interval`. Any other option raises an `ArgumentError` when the store
+  compiles. Table options such as `type` and `ttl` go on the `ActiveMemory.Table`.
   """
 
   @default_sweep_interval :timer.seconds(60)
@@ -245,7 +250,15 @@ defmodule ActiveMemory.Store do
 
       alias ActiveMemory.Operations
 
-      opts = unquote(Macro.expand(opts, __CALLER__))
+      opts =
+        ActiveMemory.Options.validate!(unquote(Macro.expand(opts, __CALLER__)), %{
+          used: "use ActiveMemory.Store",
+          module: __MODULE__,
+          allowed: [:before_init, :initial_state, :seed_file, :sweep_interval, :table],
+          hint:
+            "Table options such as `type:` and `ttl:` go on the table module, " <>
+              "in `use ActiveMemory.Table`."
+        })
 
       @table Keyword.get(opts, :table)
       @before_init Keyword.get(opts, :before_init, :default)
