@@ -63,6 +63,8 @@ defmodule ActiveMemory.OperationsTest do
       refute log =~ "before_init failed"
     end
 
+    # The handler sees the event; :capture_log keeps it out of the test output.
+    @tag :capture_log
     test "logs the failure on a recovered table and reports success" do
       :ok = :logger.add_handler(:before_init_probe, __MODULE__, %{config: %{pid: self()}})
       on_exit(fn -> :logger.remove_handler(:before_init_probe) end)

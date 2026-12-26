@@ -1,0 +1,210 @@
+# ActiveMemory in two minutes
+
+```elixir
+Mix.install([
+  {:active_memory, "~> 0.10.0"},
+  {:kino, "~> 0.14"}
+])
+```
+
+## What this is
+
+[![Run in Livebook](https://livebook.dev/badge/v1/blue.svg)](https://livebook.dev/run?url=https%3A%2F%2Fgithub.com%2FSullysMustyRuby%2Factive_memory%2Fblob%2Fmain%2Fguides%2Ftour.livemd)
+
+[ActiveMemory](https://hexdocs.pm/active_memory) keeps typed structs in ETS or Mnesia
+and lets you query them by any field. This notebook runs three jobs it is good at:
+
+1. Redeem a one-time token exactly once
+2. Look up reference data by any field
+3. Check a permission without a database
+
+Run the cells from top to bottom. Nothing here touches your own apps.
+
+## 1. One-time tokens
+
+A password reset link or a login code must work once, and only for a while. Give the
+table a `ttl` and its records expire on their own.
+
+```elixir
+defmodule Demo.Token do
+  use ActiveMemory.Table, type: :ets, ttl: :timer.minutes(15)
+
+  attributes do
+    field(:digest)
+    field(:user_id)
+  end
+end
+
+defmodule Demo.TokenStore do
+  use ActiveMemory.Store, table: Demo.Token
+end
+```
+
+In an app, the store goes in your supervision tree. In a notebook, Kino supervises it.
+
+```elixir
+Kino.start_child!(Demo.TokenStore)
+```
+
+Two functions are all an app needs. Only a digest is stored, so the table never holds a
+token someone could use.
+
+```elixir
+defmodule Demo.Tokens do
+  def issue(user_id) do
+    token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+    {:ok, _record} = Demo.TokenStore.write(%Demo.Token{digest: digest(token), user_id: user_id})
+    token
+  end
+
+  def redeem(token) do
+    case Demo.TokenStore.withdraw(%{digest: digest(token)}) do
+      {:ok, record} -> {:ok, record.user_id}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp digest(token), do: Base.encode16(:crypto.hash(:sha256, token))
+end
+```
+
+`withdraw/1` finds the record and deletes it in one atomic step. So the first redeem
+works, and the second finds nothing.
+
+```elixir
+token = Demo.Tokens.issue(42)
+{Demo.Tokens.redeem(token), Demo.Tokens.redeem(token)}
+```
+
+Now the hard case: 1,000 processes try to redeem the same token at the same time.
+
+```elixir
+contested = Demo.Tokens.issue(42)
+
+1..1_000
+|> Task.async_stream(fn _attempt -> Demo.Tokens.redeem(contested) end, max_concurrency: 1_000)
+|> Enum.frequencies_by(fn
+  {:ok, {:ok, _user_id}} -> :won
+  {:ok, {:error, :not_found}} -> :lost
+end)
+```
+
+Exactly one wins, every time you run it. There is no lock and no database transaction
+to write.
+
+## 2. Reference data
+
+Currencies, plans and tax codes are read constantly and rarely change. Load them once
+and read them from memory.
+
+```elixir
+defmodule Demo.Currency do
+  use ActiveMemory.Table, type: :ets
+
+  attributes do
+    field(:code)
+    field(:name)
+    field(:continent)
+    field(:decimals)
+  end
+end
+
+defmodule Demo.CurrencyStore do
+  use ActiveMemory.Store, table: Demo.Currency
+end
+```
+
+```elixir
+Kino.start_child!(Demo.CurrencyStore)
+
+currencies = [
+  %Demo.Currency{code: "EUR", name: "Euro", continent: "Europe", decimals: 2},
+  %Demo.Currency{code: "INR", name: "Indian rupee", continent: "Asia", decimals: 2},
+  %Demo.Currency{code: "JPY", name: "Japanese yen", continent: "Asia", decimals: 0},
+  %Demo.Currency{code: "KRW", name: "South Korean won", continent: "Asia", decimals: 0},
+  %Demo.Currency{code: "KWD", name: "Kuwaiti dinar", continent: "Asia", decimals: 3},
+  %Demo.Currency{code: "THB", name: "Thai baht", continent: "Asia", decimals: 2},
+  %Demo.Currency{code: "TND", name: "Tunisian dinar", continent: "Africa", decimals: 3}
+]
+
+Enum.each(currencies, fn currency -> {:ok, _currency} = Demo.CurrencyStore.write(currency) end)
+```
+
+The first field is the key, so `get/1` reads by currency code.
+
+```elixir
+{:ok, yen} = Demo.CurrencyStore.get("JPY")
+yen
+```
+
+Plain ETS stops there. Here, any field or combination of fields is a query.
+
+```elixir
+{:ok, found} = Demo.CurrencyStore.select(%{continent: "Asia", decimals: 2}, order_by: :code)
+Enum.map(found, & &1.name)
+```
+
+When equality isn't enough, `match/1` adds comparisons, `and`, `or` and `not`.
+
+```elixir
+import ActiveMemory.Query
+
+{:ok, found} = Demo.CurrencyStore.select(match(:decimals > 2 or :decimals == 0), order_by: :code)
+Enum.map(found, & &1.code)
+```
+
+A query on fields other than the key scans the table, which suits small tables like
+this one.
+
+## 3. Permission checks
+
+"Is this person an active admin?" gets asked on every request. Keep the answer in memory.
+
+```elixir
+defmodule Demo.Admin do
+  use ActiveMemory.Table, type: :ets
+
+  attributes do
+    field(:email)
+    field(:role)
+    field(:active?)
+  end
+end
+
+defmodule Demo.AdminStore do
+  use ActiveMemory.Store, table: Demo.Admin
+end
+```
+
+```elixir
+Kino.start_child!(Demo.AdminStore)
+
+{:ok, ada} =
+  Demo.AdminStore.write(%Demo.Admin{email: "ada@example.com", role: :billing, active?: true})
+
+billing_admin? = fn email ->
+  Demo.AdminStore.exists?(%{email: email, role: :billing, active?: true})
+end
+
+[ada: billing_admin?.("ada@example.com"), bob: billing_admin?.("bob@example.com")]
+```
+
+Take the permission away, and the next check sees it. There is no cache to expire.
+
+```elixir
+{:ok, _ada} = Demo.AdminStore.write(%{ada | active?: false})
+billing_admin?.("ada@example.com")
+```
+
+## Before you use it in an app
+
+* **These tables live on one node and in memory.** They are gone after a restart, and
+  other nodes don't see them. Load reference data from your database at boot, and use a
+  replicated Mnesia table when several nodes must share data.
+* **ActiveMemory is not your system of record.** Keep durable data in your database.
+* **For caching computed values by key**, a cache such as
+  [Cachex](https://hexdocs.pm/cachex) or [Nebulex](https://hexdocs.pm/nebulex) fits better.
+
+To add it to a project, see [Installation](https://hexdocs.pm/active_memory/readme.html#installation).
+If you know Ecto, start with
+[Coming from Ecto](https://hexdocs.pm/active_memory/coming_from_ecto.html).

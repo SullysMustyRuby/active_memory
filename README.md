@@ -547,6 +547,8 @@ def deps do
 end
 ```
 
+To try it before adding it, run the tour in [Livebook](https://livebook.dev): [![Run in Livebook](https://livebook.dev/badge/v1/blue.svg)](https://livebook.dev/run?url=https%3A%2F%2Fgithub.com%2FSullysMustyRuby%2Factive_memory%2Fblob%2Fmain%2Fguides%2Ftour.livemd)
+
 Check out the [documentation on hexdocs](https://hexdocs.pm/active_memory), the [Coming from Ecto](https://hexdocs.pm/active_memory/coming_from_ecto.html) guide, and the [changelog](https://hexdocs.pm/active_memory/changelog.html).
 
 ### Upgrading from 0.9
