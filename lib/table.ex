@@ -114,7 +114,8 @@ defmodule ActiveMemory.Table do
   Further reading can be found with [ETS docs](https://www.erlang.org/doc/man/ets.html) and [Mnesia docs](https://www.erlang.org/doc/man/mnesia.html).
   All options should be structured as a [Keyword list](https://hexdocs.pm/elixir/1.12/Keyword.html). 
 
-  Options are checked when the table module compiles. An unknown option, an invalid
+  Options are checked when the table module compiles, both those given to
+  `use ActiveMemory.Table` and those inside `options:`. An unknown option, an invalid
   value, or an option ActiveMemory sets itself (ETS `named_table`, `keypos` and `heir`;
   Mnesia `attributes` and `record_name`) raises an `ArgumentError`, so a typo fails the
   build instead of quietly falling back to a default.
@@ -317,7 +318,13 @@ defmodule ActiveMemory.Table do
       Module.register_attribute(__MODULE__, :active_memory_field_sources, accumulate: true)
       Module.register_attribute(__MODULE__, :active_memory_types, accumulate: true)
 
-      opts = unquote(Macro.expand(opts, __CALLER__))
+      opts =
+        ActiveMemory.Options.validate!(unquote(Macro.expand(opts, __CALLER__)), %{
+          used: "use ActiveMemory.Table",
+          module: __MODULE__,
+          allowed: [:options, :ttl, :type],
+          hint: "Options of ETS or Mnesia itself, such as `index:`, go inside `options:`."
+        })
 
       table_type = Keyword.get(opts, :type, :mnesia)
 
@@ -543,7 +550,13 @@ defmodule ActiveMemory.Table do
   defp define_attributes(options, block) do
     prelude =
       quote do
-        opts = unquote(options)
+        opts =
+          ActiveMemory.Options.validate!(unquote(options), %{
+            used: "attributes",
+            module: __MODULE__,
+            allowed: [:auto_generate_uuid],
+            hint: "Table options such as `ttl:` go on `use ActiveMemory.Table`."
+          })
 
         @after_compile ActiveMemory.Table
 

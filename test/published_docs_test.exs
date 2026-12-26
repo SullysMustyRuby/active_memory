@@ -25,6 +25,7 @@ defmodule ActiveMemory.PublishedDocsTest do
     ActiveMemory.Application,
     ActiveMemory.Candidates,
     ActiveMemory.Operations,
+    ActiveMemory.Options,
     ActiveMemory.Redact,
     ActiveMemory.TableHeir
   ]

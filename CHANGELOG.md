@@ -17,6 +17,12 @@ bump may carry a behavior change, and those are called out below.
 - **The README's "Example ETS Store" created a Mnesia table.** It passed `type: :ets`
   to the `Store`, which ignores it. The type belongs on the `Table`, and the example
   now puts it there.
+- **An unknown option on `use ActiveMemory.Table`, `Store` or `ActiveRepo` raises
+  `ArgumentError` at compile time.** It was silently ignored, so a table with `tll:`
+  instead of `ttl:` never expired its records, though the docs said a typo fails the
+  build. The same goes for `attributes` and for an `ActiveRepo`'s per-table options.
+  If an app stops compiling, the option the error names was doing nothing: correct it
+  or remove it. The error says where a misplaced option belongs.
 
 ## 0.10.0
 
