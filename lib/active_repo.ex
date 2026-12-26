@@ -163,11 +163,31 @@ defmodule ActiveMemory.ActiveRepo do
 
       alias ActiveMemory.Operations
 
-      opts = unquote(Macro.expand(opts, __CALLER__))
+      opts =
+        ActiveMemory.Options.validate!(unquote(Macro.expand(opts, __CALLER__)), %{
+          used: "use ActiveMemory.ActiveRepo",
+          module: __MODULE__,
+          allowed: [:initial_state, :sweep_interval, :tables],
+          hint:
+            "`seed_file:` and `before_init:` are set per table, as " <>
+              "`{MyTable, seed_file: path}`. Table options such as `type:` and `ttl:` go on " <>
+              "the table module, in `use ActiveMemory.Table`."
+        })
 
       @repo_tables Enum.map(Keyword.fetch!(opts, :tables), fn
-                     {table, table_opts} -> {table, table_opts}
-                     table -> {table, []}
+                     {table, table_opts} ->
+                       {table,
+                        ActiveMemory.Options.validate!(table_opts, %{
+                          used: "tables: [{#{inspect(table)}, ...}]",
+                          module: __MODULE__,
+                          allowed: [:before_init, :seed_file],
+                          hint:
+                            "Table options such as `type:` and `ttl:` go on the table " <>
+                              "module, in `use ActiveMemory.Table`."
+                        })}
+
+                     table ->
+                       {table, []}
                    end)
       @tables Enum.map(@repo_tables, fn {table, _opts} -> table end)
       @initial_state Keyword.get(opts, :initial_state, :default)
