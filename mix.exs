@@ -34,6 +34,7 @@ defmodule ActiveMemory.MixProject do
         canonical: "https://hexdocs.pm/#{@app}",
         extras: [
           "README.md",
+          "guides/tour.livemd": [title: "Try it in Livebook"],
           "guides/coming_from_ecto.md": [title: "Coming from Ecto"],
           "CHANGELOG.md": [title: "Changelog"]
         ],

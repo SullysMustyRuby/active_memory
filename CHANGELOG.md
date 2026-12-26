@@ -6,6 +6,12 @@ bump may carry a behavior change, and those are called out below.
 
 ## Unreleased
 
+### Added
+
+- **A Livebook tour**, `guides/tour.livemd`: redeem a one-time token exactly once,
+  query reference data by any field, and check a permission, in a notebook you can run
+  from the README. A test runs its cells against the current code.
+
 ### Fixed
 
 - **The README's "Example ETS Store" created a Mnesia table.** It passed `type: :ets`
