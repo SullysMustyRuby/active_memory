@@ -4,7 +4,10 @@ All notable changes to ActiveMemory are documented here. Versions follow
 [Semantic Versioning](https://semver.org); while the package is pre-1.0 a minor
 bump may carry a behavior change, and those are called out below.
 
-## Unreleased
+## 0.10.1
+
+A misspelled or misplaced option now fails the build, as the `Table` docs already said.
+An app that has one stops compiling after this update; see the second fix below.
 
 ### Added
 

@@ -542,7 +542,7 @@ by adding `active_memory` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:active_memory, "~> 0.10.0"}
+    {:active_memory, "~> 0.10.1"}
   ]
 end
 ```
@@ -566,6 +566,8 @@ Check out the [documentation on hexdocs](https://hexdocs.pm/active_memory), the 
 | a bang read raising `CaseClauseError` for an error other than not found | raises `ArgumentError` for an invalid query or a struct of another table, `ActiveMemory.StorageError` for a storage failure |
 
 `{:error, :not_found}` and the `Ecto.Changeset` returned by an invalid `write` are unchanged.
+
+From 0.10.1, an unknown option on `use ActiveMemory.Table`, `Store` or `ActiveRepo`, on `attributes`, or on a table's entry in an `ActiveRepo` raises an `ArgumentError` at compile time. Earlier versions ignored it, so the option the error names was doing nothing: correct it or remove it.
 
 ### Upgrading from 0.7
 Two behavior changes in 0.8.0 can require code updates:
