@@ -1,5 +1,10 @@
 <h1 style="color: green">ActiveMemory</h1>
 
+[![CI](https://github.com/SullysMustyRuby/active_memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SullysMustyRuby/active_memory/actions/workflows/ci.yml)
+[![Hex version](https://img.shields.io/hexpm/v/active_memory.svg)](https://hex.pm/packages/active_memory)
+[![Docs](https://img.shields.io/badge/docs-hexdocs-purple)](https://hexdocs.pm/active_memory)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/SullysMustyRuby/active_memory/blob/main/LICENSE)
+
 ## **The typed, attribute-queryable in-memory store for ETS and Mnesia**
 
 ## Overview 
@@ -66,8 +71,7 @@ Your app is ready!
 Example Table:
 ```elixir
 defmodule MyApp.People.Person do
-  use ActiveMemory.Table,
-    options: [index: [:last, :cylon?]]
+  use ActiveMemory.Table, type: :ets
 
   attributes do
     field(:email)
@@ -78,31 +82,22 @@ defmodule MyApp.People.Person do
     field(:cylon?)
   end
 end
+```
+`type: :ets` stores the table in ETS. Leave it out, or pass `type: :mnesia`, for a Mnesia table. The type belongs to the `Table`; a `Store` works the same way with either.
 
-There is also optional auto-generation of uuid
-
+There is also optional auto-generation of a `uuid`:
+```elixir
   attributes auto_generate_uuid: true do
     field(:email)
-    field(:first)
-    field(:last)
-    field(:hair_color)
-    field(:age)
-    field(:cylon?)
+    # other fields
   end
 ```
-Example Mnesia Store (default):
+
+Example Store:
 ```elixir
 defmodule MyApp.People.Store do
   use ActiveMemory.Store,
     table: MyApp.People.Person
-end
-```
-Example ETS Store:
-```elixir
-defmodule MyApp.People.Store do
-  use ActiveMemory.Store,
-    table: MyApp.People.Person,
-    type: :ets
 end
 ```
 
