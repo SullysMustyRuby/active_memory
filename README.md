@@ -7,8 +7,6 @@
 
 ## **The typed, attribute-queryable in-memory store for ETS and Mnesia**
 
-Try it in two minutes, without touching your own app: [![Run in Livebook](https://livebook.dev/badge/v1/blue.svg)](https://livebook.dev/run?url=https%3A%2F%2Fgithub.com%2FSullysMustyRuby%2Factive_memory%2Fblob%2Fmain%2Fguides%2Ftour.livemd)
-
 ## Overview 
 
 In most applications, a huge share of database load is reads of data that barely changes: **reference data** (countries, currencies, tax tables), **configuration** (feature flags, plans, tenant settings), **authorization** (admin users, roles, permissions), and **catalog data** (products, pricing, shipping classes). Every request re-asks the database questions whose answers changed last Tuesday.
@@ -548,6 +546,8 @@ def deps do
   ]
 end
 ```
+
+To try it before adding it, run the tour in [Livebook](https://livebook.dev): [![Run in Livebook](https://livebook.dev/badge/v1/blue.svg)](https://livebook.dev/run?url=https%3A%2F%2Fgithub.com%2FSullysMustyRuby%2Factive_memory%2Fblob%2Fmain%2Fguides%2Ftour.livemd)
 
 Check out the [documentation on hexdocs](https://hexdocs.pm/active_memory), the [Coming from Ecto](https://hexdocs.pm/active_memory/coming_from_ecto.html) guide, and the [changelog](https://hexdocs.pm/active_memory/changelog.html).
 
