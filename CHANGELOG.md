@@ -4,6 +4,14 @@ All notable changes to ActiveMemory are documented here. Versions follow
 [Semantic Versioning](https://semver.org); while the package is pre-1.0 a minor
 bump may carry a behavior change, and those are called out below.
 
+## Unreleased
+
+### Fixed
+
+- **The README's "Example ETS Store" created a Mnesia table.** It passed `type: :ets`
+  to the `Store`, which ignores it. The type belongs on the `Table`, and the example
+  now puts it there.
+
 ## 0.10.0
 
 ### Added
